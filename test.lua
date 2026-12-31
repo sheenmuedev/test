@@ -348,7 +348,10 @@ do
 		genv.__PawHubQueuedJob = game.JobId
 		local targetUrl = (type(genv.__PawHubScriptUrl) == "string" and genv.__PawHubScriptUrl ~= "" and genv.__PawHubScriptUrl)
 			or FALLBACK_SCRIPT_URL
-		local payload = string.format('local src = game:HttpGet("%s?t=" .. os.time()); if #src > 0 then loadstring(src)() end', targetUrl)
+		local payload = string.format(
+			'local ok, src = pcall(function() return game:HttpGet("%s?t=" .. os.time()) end); if ok and type(src) == "string" and #src > 100 then loadstring(src)() elseif type(isfile) == "function" and type(readfile) == "function" and isfile("pawhub_counterduels_self.lua") then loadstring(readfile("pawhub_counterduels_self.lua"))() end',
+			targetUrl
+		)
 		pcall(queueFn, payload)
 	end
 
@@ -429,11 +432,13 @@ local function collectTargets(checkTeam, matchOnly)
 					if src == LocalPlayer or src == LocalPlayer.Character then
 						-- skip self
 					elseif typeof(src) == "Instance" and src:IsA("Player") then
-						if isEnemy(src, checkTeam, matchOnly) then
+						local realHum = src.Character and src.Character:FindFirstChildOfClass("Humanoid")
+						if isEnemy(src, checkTeam, matchOnly) and (not realHum or realHum.Health > 0) then
 							seenPlayers[src] = true
 							table.insert(list, {
 								key = child,
 								displayName = src.DisplayName,
+								player = src,
 								char = child,
 								hum = hum,
 								root = root,
@@ -777,7 +782,9 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 					end
 
 					if fEspHealth:get() and entry.hpBar and entry.hpOutline then
-						local hpPct = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+						local realHum = t.player and t.player.Character and t.player.Character:FindFirstChildOfClass("Humanoid")
+						local hpSource = realHum or hum
+						local hpPct = math.clamp(hpSource.Health / math.max(hpSource.MaxHealth, 1), 0, 1)
 						local barX = boxX - 5
 						entry.hpOutline.From = Vector2.new(barX, boxY - 1)
 						entry.hpOutline.To = Vector2.new(barX, boxY + boxH + 1)

@@ -30,7 +30,7 @@ local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
 local AUTOSAVE_FILE = "pawhub_counterduels_autosave.json"
-local FALLBACK_SCRIPT_URL = "https://raw.githubusercontent.com/sheenmuedev/pawui/refs/heads/main/132370404543881.lua"
+local FALLBACK_SCRIPT_URL = "https://raw.githubusercontent.com/sheenmuedev/test/refs/heads/main/test.lua"
 
 local UNLOADED = false
 local connections = {}

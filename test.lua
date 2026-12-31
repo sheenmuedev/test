@@ -148,11 +148,15 @@ keepOnTop(window)
 window.outline.Size = UDim2.new(0, 540, 0, 420)
 
 local pageAim = window:page({ name = "Aimbot" })
+local pageCombat = window:page({ name = "Combat" })
 local pageEsp = window:page({ name = "ESP" })
 local pageSettings = window:page({ name = "Settings" })
 
 local secAimMain = pageAim:section({ name = "Aimbot", side = "left", size = 350 })
 local secAimOpt = pageAim:section({ name = "Targeting & FOV", side = "right", size = 350 })
+
+local secTrig = pageCombat:section({ name = "Triggerbot", side = "left", size = 350 })
+local secMove = pageCombat:section({ name = "Movement", side = "right", size = 350 })
 
 local secEspMain = pageEsp:section({ name = "Visuals", side = "left", size = 350 })
 local secEspOpt = pageEsp:section({ name = "Filters & Chams", side = "right", size = 350 })
@@ -178,14 +182,32 @@ local fAimSmooth = secAimMain:slider({
 	name = "Smoothness",
 	min = 1,
 	max = 30,
-	def = 10,
+	def = 8,
 	pointer = "aim_smooth",
+})
+local fAimGain = secAimMain:slider({
+	name = "Mouse Gain",
+	min = 0.5,
+	max = 3.0,
+	def = 1.35,
+	rounding = false,
+	measurement = "x",
+	pointer = "aim_gain",
+})
+local fAimDeadzone = secAimMain:slider({
+	name = "Deadzone",
+	min = 0,
+	max = 10,
+	def = 1.5,
+	rounding = false,
+	measurement = " px",
+	pointer = "aim_deadzone",
 })
 local fAimPred = secAimMain:slider({
 	name = "Velocity Prediction",
 	min = 0,
 	max = 0.25,
-	def = 0.04,
+	def = 0.045,
 	rounding = false,
 	measurement = "s",
 	pointer = "aim_pred",
@@ -198,6 +220,7 @@ local fAimRMB = secAimMain:toggle({ name = "Also Hold Right-Click", def = true, 
 local fAimTeam = secAimOpt:toggle({ name = "Team Check", def = true, pointer = "aim_team" })
 local fAimMatchOnly = secAimOpt:toggle({ name = "Match Players Only", def = true, pointer = "aim_match_only" })
 local fAimVis = secAimOpt:toggle({ name = "Visibility (Wall) Check", def = true, pointer = "aim_vis" })
+local fAimBodyFallback = secAimOpt:toggle({ name = "Auto Body Fallback", def = true, pointer = "aim_body_fallback" })
 local fAimSticky = secAimOpt:toggle({ name = "Sticky Target", def = true, pointer = "aim_sticky" })
 local fFovShow = secAimOpt:toggle({ name = "Show FOV Circle", def = true, pointer = "fov_show" })
 local fFovRadius = secAimOpt:slider({
@@ -220,6 +243,46 @@ local fAimMaxDist = secAimOpt:slider({
 	def = 500,
 	measurement = " st",
 	pointer = "aim_dist",
+})
+
+-- Controls: Triggerbot & Movement
+local fTrigEnabled = secTrig:toggle({ name = "Enable Triggerbot", def = false, pointer = "trig_enabled" })
+local fTrigKey = secTrig:keybind({ name = "Hold Key (None=Always)", pointer = "trig_key" })
+local fTrigHeadOnly = secTrig:toggle({ name = "Head Only", def = false, pointer = "trig_head_only" })
+local fTrigReaction = secTrig:slider({
+	name = "Reaction Delay",
+	min = 0,
+	max = 200,
+	def = 20,
+	measurement = " ms",
+	pointer = "trig_reaction",
+})
+local fTrigCooldown = secTrig:slider({
+	name = "Fire Cooldown",
+	min = 40,
+	max = 400,
+	def = 110,
+	measurement = " ms",
+	pointer = "trig_cooldown",
+})
+local fTrigMaxDist = secTrig:slider({
+	name = "Max Trigger Distance",
+	min = 50,
+	max = 1000,
+	def = 400,
+	measurement = " st",
+	pointer = "trig_dist",
+})
+
+local fBhop = secMove:toggle({ name = "Enable Bhop (Hold Space)", def = false, pointer = "bhop_enabled" })
+local fBhopBoost = secMove:toggle({ name = "Bhop Air Speed Boost", def = false, pointer = "bhop_boost" })
+local fBhopSpeed = secMove:slider({
+	name = "Bhop Speed",
+	min = 16,
+	max = 48,
+	def = 26,
+	measurement = " st/s",
+	pointer = "bhop_speed",
 })
 
 -- Controls: ESP
@@ -584,7 +647,7 @@ local function isAimKeyHeld()
 	return false
 end
 
-local function getTargetPart(char, cam, center)
+local function getTargetPart(char, cam, center, camPos, visCheck)
 	local boneMode = fAimTarget:get()
 	if boneMode == "Closest" then
 		local bestPart, bestDist = nil, math.huge
@@ -592,7 +655,7 @@ local function getTargetPart(char, cam, center)
 			local p = char:FindFirstChild(name)
 			if p and p:IsA("BasePart") then
 				local v, onScreen = cam:WorldToViewportPoint(p.Position)
-				if onScreen and v.Z > 0 then
+				if onScreen and v.Z > 0 and (not visCheck or isTargetVisible(camPos, p, char)) then
 					local d = (Vector2.new(v.X, v.Y) - center).Magnitude
 					if d < bestDist then
 						bestDist = d
@@ -603,7 +666,24 @@ local function getTargetPart(char, cam, center)
 		end
 		return bestPart
 	end
-	return char:FindFirstChild(boneMode) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+
+	local primary = char:FindFirstChild(boneMode) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+	if primary and (not visCheck or isTargetVisible(camPos, primary, char)) then
+		return primary
+	end
+
+	if visCheck and fAimBodyFallback:get() then
+		for _, name in ipairs({ "UpperTorso", "HumanoidRootPart", "LowerTorso", "Head" }) do
+			if name ~= boneMode then
+				local p = char:FindFirstChild(name)
+				if p and p:IsA("BasePart") and isTargetVisible(camPos, p, char) then
+					return p
+				end
+			end
+		end
+	end
+
+	return visCheck and nil or primary
 end
 
 local function pickAimTarget(cam, center, targets)
@@ -615,13 +695,13 @@ local function pickAimTarget(cam, center, targets)
 	if fAimSticky:get() and lockedKey then
 		for _, t in ipairs(targets) do
 			if t.key == lockedKey then
-				local part = getTargetPart(t.char, cam, center)
+				local part = getTargetPart(t.char, cam, center, camPos, visCheck)
 				if part then
 					local dWorld = (part.Position - camPos).Magnitude
 					local vp, onScreen = cam:WorldToViewportPoint(part.Position)
 					if onScreen and vp.Z > 0 and dWorld <= maxDist then
 						local dScreen = (Vector2.new(vp.X, vp.Y) - center).Magnitude
-						if dScreen <= fov * 1.25 and (not visCheck or isTargetVisible(camPos, part, t.char)) then
+						if dScreen <= fov * 1.25 then
 							return t.key, part
 						end
 					end
@@ -634,14 +714,14 @@ local function pickAimTarget(cam, center, targets)
 
 	local bestKey, bestPart, bestScreenDist = nil, nil, fov
 	for _, t in ipairs(targets) do
-		local part = getTargetPart(t.char, cam, center)
+		local part = getTargetPart(t.char, cam, center, camPos, visCheck)
 		if part then
 			local dWorld = (part.Position - camPos).Magnitude
 			if dWorld <= maxDist then
 				local vp, onScreen = cam:WorldToViewportPoint(part.Position)
 				if onScreen and vp.Z > 0 then
 					local dScreen = (Vector2.new(vp.X, vp.Y) - center).Magnitude
-					if dScreen < bestScreenDist and (not visCheck or isTargetVisible(camPos, part, t.char)) then
+					if dScreen < bestScreenDist then
 						bestScreenDist = dScreen
 						bestKey = t.key
 						bestPart = part
@@ -655,8 +735,50 @@ local function pickAimTarget(cam, center, targets)
 	return bestKey, bestPart
 end
 
+-- Analytic Ray-OBB intersection for Triggerbot (works on CurrentCamera clones too)
+local function rayIntersectsPart(origin, unitDir, part, maxDist)
+	local localOrig = part.CFrame:PointToObjectSpace(origin)
+	local localDir = part.CFrame:VectorToObjectSpace(unitDir)
+	local half = part.Size * 0.5
+	local tMin, tMax = 0, maxDist
+
+	for _, axis in ipairs({ "X", "Y", "Z" }) do
+		local o = localOrig[axis]
+		local d = localDir[axis]
+		local h = half[axis]
+		if math.abs(d) < 1e-6 then
+			if o < -h or o > h then return nil end
+		else
+			local t1 = (-h - o) / d
+			local t2 = (h - o) / d
+			if t1 > t2 then t1, t2 = t2, t1 end
+			tMin = math.max(tMin, t1)
+			tMax = math.min(tMax, t2)
+			if tMin > tMax then return nil end
+		end
+	end
+	return tMin
+end
+
+local TRIGGER_PARTS_ALL = { "Head", "UpperTorso", "LowerTorso", "HumanoidRootPart" }
+local TRIGGER_PARTS_HEAD = { "Head" }
+
+local function isTrigKeyHeld()
+	local keyName = fTrigKey:get()
+	if not keyName or keyName == "None" then return true end
+	local kc = Enum.KeyCode[keyName]
+	return kc ~= nil and UserInputService:IsKeyDown(kc)
+end
+
 -- ============================================================================
 -- Main Render Loop (ESP + Smooth Aimbot)
+local mouseAccumX, mouseAccumY = 0, 0
+local trigFirstSeen = 0
+local trigLastFired = 0
+local trigFiring = false
+
+-- ============================================================================
+-- Main Render Loop (ESP + Upgraded Aimbot + Triggerbot + Bhop)
 -- ============================================================================
 trackConn(RunService.RenderStepped:Connect(function(dt)
 	if UNLOADED then return end
@@ -667,6 +789,25 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 	local center = Vector2.new(vpSize.X * 0.5, vpSize.Y * 0.5)
 	local camPos = cam.CFrame.Position
 
+	-- Bhop
+	if fBhop:get() and not window.open and not UserInputService:GetFocusedTextBox() then
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if hum and root and hum.Health > 0 then
+				if hum.FloorMaterial ~= Enum.Material.Air then
+					hum.Jump = true
+				end
+				if fBhopBoost:get() and hum.MoveDirection.Magnitude > 0.05 then
+					local spd = tonumber(fBhopSpeed:get()) or 26
+					local dir = hum.MoveDirection.Unit
+					root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, root.AssemblyLinearVelocity.Y, dir.Z * spd)
+				end
+			end
+		end
+	end
+
 	-- FOV Circle
 	if fovCircle then
 		fovCircle.Visible = fAimEnabled:get() and fFovShow:get()
@@ -675,32 +816,101 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 		fovCircle.Color = fFovColor:get()
 	end
 
-	-- Aimbot
+	local aimTargets = nil
+	if fAimEnabled:get() or fTrigEnabled:get() then
+		aimTargets = collectTargets(fAimTeam:get(), fAimMatchOnly:get())
+	end
+
+	-- Aimbot (with sub-pixel accumulator, deadzone & gain)
 	if fAimEnabled:get() and isAimKeyHeld() and not window.open then
-		local aimTargets = collectTargets(fAimTeam:get(), fAimMatchOnly:get())
 		local _, part = pickAimTarget(cam, center, aimTargets)
 		if part then
 			local pred = tonumber(fAimPred:get()) or 0
 			local vel = part.AssemblyLinearVelocity or Vector3.zero
 			local aimPos = part.Position + (vel * pred)
-			local smooth = math.clamp(tonumber(fAimSmooth:get()) or 10, 1, 30)
-			-- Frame-rate independent exponential smoothing
-			local alpha = math.clamp(1 - math.exp(-(32 - smooth) * dt * 1.6), 0.04, 1)
+			local smooth = math.clamp(tonumber(fAimSmooth:get()) or 8, 1, 30)
+			local alpha = math.clamp(1 - math.exp(-(34 - smooth) * dt * 1.8), 0.04, 1)
 
 			if fAimMode:get() == "Mouse (Smooth)" and type(mousemoverel) == "function" then
 				local vp, onScreen = cam:WorldToViewportPoint(aimPos)
 				if onScreen and vp.Z > 0 then
-					local dx = (vp.X - center.X) * alpha
-					local dy = (vp.Y - center.Y) * alpha
-					mousemoverel(dx, dy)
+					local rawDx = vp.X - center.X
+					local rawDy = vp.Y - center.Y
+					local deadzone = tonumber(fAimDeadzone:get()) or 1.5
+					if math.sqrt(rawDx * rawDx + rawDy * rawDy) > deadzone then
+						local gain = tonumber(fAimGain:get()) or 1.35
+						mouseAccumX += rawDx * alpha * gain
+						mouseAccumY += rawDy * alpha * gain
+						local stepX = (mouseAccumX >= 0) and math.floor(mouseAccumX) or math.ceil(mouseAccumX)
+						local stepY = (mouseAccumY >= 0) and math.floor(mouseAccumY) or math.ceil(mouseAccumY)
+						if stepX ~= 0 or stepY ~= 0 then
+							mouseAccumX -= stepX
+							mouseAccumY -= stepY
+							mousemoverel(stepX, stepY)
+						end
+					else
+						mouseAccumX, mouseAccumY = 0, 0
+					end
 				end
 			else
 				local goalCF = CFrame.lookAt(camPos, aimPos)
 				cam.CFrame = cam.CFrame:Lerp(goalCF, alpha)
 			end
+		else
+			mouseAccumX, mouseAccumY = 0, 0
 		end
 	else
 		lockedKey = nil
+		mouseAccumX, mouseAccumY = 0, 0
+	end
+
+	-- Triggerbot
+	if fTrigEnabled:get() and isTrigKeyHeld() and not window.open and not trigFiring and aimTargets then
+		local maxDist = tonumber(fTrigMaxDist:get()) or 400
+		local partNames = fTrigHeadOnly:get() and TRIGGER_PARTS_HEAD or TRIGGER_PARTS_ALL
+		local lookDir = cam.CFrame.LookVector
+		local hitTarget = nil
+		local bestT = maxDist
+
+		for _, t in ipairs(aimTargets) do
+			for _, pName in ipairs(partNames) do
+				local p = t.char:FindFirstChild(pName)
+				if p and p:IsA("BasePart") then
+					local hitT = rayIntersectsPart(camPos, lookDir, p, bestT)
+					if hitT and isTargetVisible(camPos, p, t.char) then
+						bestT = hitT
+						hitTarget = t
+					end
+				end
+			end
+		end
+
+		if hitTarget then
+			local now = os.clock()
+			if trigFirstSeen == 0 then
+				trigFirstSeen = now
+			end
+			local reactSec = (tonumber(fTrigReaction:get()) or 20) / 1000
+			local cdSec = (tonumber(fTrigCooldown:get()) or 110) / 1000
+			if (now - trigFirstSeen) >= reactSec and (now - trigLastFired) >= cdSec then
+				trigLastFired = now
+				trigFiring = true
+				task.spawn(function()
+					if type(mouse1press) == "function" and type(mouse1release) == "function" then
+						pcall(mouse1press)
+						task.wait(0.025)
+						pcall(mouse1release)
+					elseif type(mouse1click) == "function" then
+						pcall(mouse1click)
+					end
+					trigFiring = false
+				end)
+			end
+		else
+			trigFirstSeen = 0
+		end
+	else
+		trigFirstSeen = 0
 	end
 
 	-- ESP & Chams

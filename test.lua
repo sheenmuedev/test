@@ -24,9 +24,23 @@ if not UI then
 end
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+
+local CounterstrafeMovement = nil
+local CounterstrafeWeapon = nil
+pcall(function()
+	local ps = LocalPlayer:WaitForChild("PlayerScripts", 5)
+	local cs = ps and ps:FindFirstChild("CounterstrafeClient")
+	if cs then
+		local movMod = cs:FindFirstChild("Movement")
+		local wepMod = cs:FindFirstChild("Weapon")
+		if movMod then CounterstrafeMovement = require(movMod) end
+		if wepMod then CounterstrafeWeapon = require(wepMod) end
+	end
+end)
 
 local LocalPlayer = Players.LocalPlayer
 local AUTOSAVE_FILE = "pawhub_counterduels_autosave.json"
@@ -185,42 +199,13 @@ local fAimSmooth = secAimMain:slider({
 	def = 8,
 	pointer = "aim_smooth",
 })
-local fAimGain = secAimMain:slider({
-	name = "Mouse Gain",
-	min = 0.5,
-	max = 3.0,
-	def = 1.35,
-	rounding = false,
-	measurement = "x",
-	pointer = "aim_gain",
-})
-local fAimDeadzone = secAimMain:slider({
-	name = "Deadzone",
-	min = 0,
-	max = 10,
-	def = 1.5,
-	rounding = false,
-	measurement = " px",
-	pointer = "aim_deadzone",
-})
-local fAimPred = secAimMain:slider({
-	name = "Velocity Prediction",
-	min = 0,
-	max = 0.25,
-	def = 0.045,
-	rounding = false,
-	measurement = "s",
-	pointer = "aim_pred",
-})
 local fAimAlways = secAimMain:toggle({ name = "Always Active (No Key)", def = false, pointer = "aim_always" })
 local fAimKey = secAimMain:keybind({ name = "Hold Aim Key", def = Enum.KeyCode.E, pointer = "aim_key" })
 local fAimRMB = secAimMain:toggle({ name = "Also Hold Right-Click", def = true, pointer = "aim_rmb" })
 
 -- Controls: Targeting & FOV
 local fAimTeam = secAimOpt:toggle({ name = "Team Check", def = true, pointer = "aim_team" })
-local fAimMatchOnly = secAimOpt:toggle({ name = "Match Players Only", def = true, pointer = "aim_match_only" })
 local fAimVis = secAimOpt:toggle({ name = "Visibility (Wall) Check", def = true, pointer = "aim_vis" })
-local fAimBodyFallback = secAimOpt:toggle({ name = "Auto Body Fallback", def = true, pointer = "aim_body_fallback" })
 local fAimSticky = secAimOpt:toggle({ name = "Sticky Target", def = true, pointer = "aim_sticky" })
 local fFovShow = secAimOpt:toggle({ name = "Show FOV Circle", def = true, pointer = "fov_show" })
 local fFovRadius = secAimOpt:slider({
@@ -275,15 +260,6 @@ local fTrigMaxDist = secTrig:slider({
 })
 
 local fBhop = secMove:toggle({ name = "Enable Bhop (Hold Space)", def = false, pointer = "bhop_enabled" })
-local fBhopBoost = secMove:toggle({ name = "Bhop Air Speed Boost", def = false, pointer = "bhop_boost" })
-local fBhopSpeed = secMove:slider({
-	name = "Bhop Speed",
-	min = 16,
-	max = 48,
-	def = 26,
-	measurement = " st/s",
-	pointer = "bhop_speed",
-})
 
 -- Controls: ESP
 local fEspEnabled = secEspMain:toggle({ name = "Enable ESP", def = false, pointer = "esp_enabled" })
@@ -302,7 +278,6 @@ local fEspTracerOrigin = secEspMain:dropdown({
 
 -- Controls: ESP Filters & Chams
 local fEspTeam = secEspOpt:toggle({ name = "Team Check", def = true, pointer = "esp_team" })
-local fEspMatchOnly = secEspOpt:toggle({ name = "Match Players Only", def = true, pointer = "esp_match_only" })
 local fEspMaxDist = secEspOpt:slider({
 	name = "Max ESP Distance",
 	min = 100,
@@ -442,11 +417,11 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
-local function isEnemy(plr, checkTeam, matchOnly)
+local function isEnemy(plr, checkTeam)
 	if not plr or plr == LocalPlayer then return false end
 
 	local myMatch = LocalPlayer:GetAttribute("MatchId")
-	if matchOnly and type(myMatch) == "string" and myMatch ~= "" then
+	if type(myMatch) == "string" and myMatch ~= "" then
 		if plr:GetAttribute("MatchId") ~= myMatch then
 			return false
 		end
@@ -479,7 +454,7 @@ local function getSourcePlayer(model)
 	return Players:GetPlayerFromCharacter(model)
 end
 
-local function collectTargets(checkTeam, matchOnly)
+local function collectTargets(checkTeam)
 	local list = {}
 	local seenPlayers = {}
 	local cam = Workspace.CurrentCamera
@@ -496,7 +471,7 @@ local function collectTargets(checkTeam, matchOnly)
 						-- skip self
 					elseif typeof(src) == "Instance" and src:IsA("Player") then
 						local realHum = src.Character and src.Character:FindFirstChildOfClass("Humanoid")
-						if isEnemy(src, checkTeam, matchOnly) and (not realHum or realHum.Health > 0) then
+						if isEnemy(src, checkTeam) and (not realHum or realHum.Health > 0) then
 							seenPlayers[src] = true
 							table.insert(list, {
 								key = child,
@@ -526,7 +501,7 @@ local function collectTargets(checkTeam, matchOnly)
 
 	-- 2. Fallback: Players:GetPlayers() characters in Workspace
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and not seenPlayers[plr] and isEnemy(plr, checkTeam, matchOnly) then
+		if plr ~= LocalPlayer and not seenPlayers[plr] and isEnemy(plr, checkTeam) then
 			local char = plr.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -546,16 +521,66 @@ local function collectTargets(checkTeam, matchOnly)
 	return list
 end
 
+local visFrameCache = {}
+local baseVisExclude = {}
+local baseVisSet = {}
+
+local function refreshVisExclude()
+	table.clear(baseVisExclude)
+	table.clear(baseVisSet)
+
+	local function addExclude(inst)
+		if inst and not baseVisSet[inst] then
+			baseVisSet[inst] = true
+			baseVisExclude[#baseVisExclude + 1] = inst
+		end
+	end
+
+	addExclude(Workspace.CurrentCamera)
+	addExclude(Workspace:FindFirstChild("ClientCorpses"))
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		addExclude(plr.Character)
+	end
+
+	local myMatch = LocalPlayer:GetAttribute("MatchId")
+	if type(myMatch) == "string" and myMatch ~= "" then
+		local arenas = Workspace:FindFirstChild("Arenas")
+		local arena = arenas and arenas:FindFirstChild(myMatch)
+		if arena then
+			for _, child in ipairs(arena:GetChildren()) do
+				if child:IsA("Model") and child.Name == "TrainingBot" then
+					addExclude(child)
+				end
+			end
+		end
+	end
+end
+
 local function isTargetVisible(camPos, targetPart, targetChar)
-	local localChar = LocalPlayer.Character
-	local filter = {}
-	if localChar then filter[#filter + 1] = localChar end
-	if targetChar then filter[#filter + 1] = targetChar end
-	rayParams.FilterDescendantsInstances = filter
+	local cached = visFrameCache[targetPart]
+	if cached ~= nil then
+		return cached
+	end
 
 	local dir = targetPart.Position - camPos
-	local res = Workspace:Raycast(camPos, dir, rayParams)
-	return res == nil
+	if dir.Magnitude < 0.05 then
+		visFrameCache[targetPart] = true
+		return true
+	end
+
+	local cam = Workspace.CurrentCamera
+	if targetChar and not baseVisSet[targetChar] and (not cam or not targetChar:IsDescendantOf(cam)) then
+		local filter = table.clone(baseVisExclude)
+		filter[#filter + 1] = targetChar
+		rayParams.FilterDescendantsInstances = filter
+	else
+		rayParams.FilterDescendantsInstances = baseVisExclude
+	end
+
+	local vis = (Workspace:Raycast(camPos, dir, rayParams) == nil)
+	visFrameCache[targetPart] = vis
+	return vis
 end
 
 -- ============================================================================
@@ -672,17 +697,6 @@ local function getTargetPart(char, cam, center, camPos, visCheck)
 		return primary
 	end
 
-	if visCheck and fAimBodyFallback:get() then
-		for _, name in ipairs({ "UpperTorso", "HumanoidRootPart", "LowerTorso", "Head" }) do
-			if name ~= boneMode then
-				local p = char:FindFirstChild(name)
-				if p and p:IsA("BasePart") and isTargetVisible(camPos, p, char) then
-					return p
-				end
-			end
-		end
-	end
-
 	return visCheck and nil or primary
 end
 
@@ -776,33 +790,36 @@ local mouseAccumX, mouseAccumY = 0, 0
 local trigFirstSeen = 0
 local trigLastFired = 0
 local trigFiring = false
+local lastBhopJump = 0
 
 -- ============================================================================
 -- Main Render Loop (ESP + Upgraded Aimbot + Triggerbot + Bhop)
 -- ============================================================================
 trackConn(RunService.RenderStepped:Connect(function(dt)
 	if UNLOADED then return end
+	table.clear(visFrameCache)
+	refreshVisExclude()
 
 	local cam = Workspace.CurrentCamera
 	if not cam then return end
 	local vpSize = cam.ViewportSize
 	local center = Vector2.new(vpSize.X * 0.5, vpSize.Y * 0.5)
 	local camPos = cam.CFrame.Position
+	local inMatch = LocalPlayer:GetAttribute("InMatch") ~= nil and LocalPlayer:GetAttribute("InMatch") ~= false
 
-	-- Bhop
+	-- Bhop (server-synced testJump() on ground in matches; Humanoid.Jump in Lobby)
 	if fBhop:get() and not window.open and not UserInputService:GetFocusedTextBox() then
 		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-			local char = LocalPlayer.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local root = char and char:FindFirstChild("HumanoidRootPart")
-			if hum and root and hum.Health > 0 then
-				if hum.FloorMaterial ~= Enum.Material.Air then
-					hum.Jump = true
+			if inMatch and CounterstrafeMovement and type(CounterstrafeMovement.testJump) == "function" then
+				if CounterstrafeMovement.grounded and (os.clock() - lastBhopJump) >= 0.08 then
+					lastBhopJump = os.clock()
+					pcall(CounterstrafeMovement.testJump)
 				end
-				if fBhopBoost:get() and hum.MoveDirection.Magnitude > 0.05 then
-					local spd = tonumber(fBhopSpeed:get()) or 26
-					local dir = hum.MoveDirection.Unit
-					root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, root.AssemblyLinearVelocity.Y, dir.Z * spd)
+			elseif not inMatch then
+				local char = LocalPlayer.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 and hum.FloorMaterial ~= Enum.Material.Air then
+					hum.Jump = true
 				end
 			end
 		end
@@ -818,39 +835,43 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 
 	local aimTargets = nil
 	if fAimEnabled:get() or fTrigEnabled:get() then
-		aimTargets = collectTargets(fAimTeam:get(), fAimMatchOnly:get())
+		aimTargets = collectTargets(fAimTeam:get())
 	end
 
-	-- Aimbot (with sub-pixel accumulator, deadzone & gain)
+	-- Aimbot (exact angular sensitivity scaling in matches + sub-pixel accumulator)
 	if fAimEnabled:get() and isAimKeyHeld() and not window.open then
 		local _, part = pickAimTarget(cam, center, aimTargets)
 		if part then
-			local pred = tonumber(fAimPred:get()) or 0
-			local vel = part.AssemblyLinearVelocity or Vector3.zero
-			local aimPos = part.Position + (vel * pred)
+			local aimPos = part.Position
 			local smooth = math.clamp(tonumber(fAimSmooth:get()) or 8, 1, 30)
 			local alpha = math.clamp(1 - math.exp(-(34 - smooth) * dt * 1.8), 0.04, 1)
 
-			if fAimMode:get() == "Mouse (Smooth)" and type(mousemoverel) == "function" then
+			if (fAimMode:get() == "Mouse (Smooth)" or inMatch) and type(mousemoverel) == "function" then
 				local vp, onScreen = cam:WorldToViewportPoint(aimPos)
 				if onScreen and vp.Z > 0 then
-					local rawDx = vp.X - center.X
-					local rawDy = vp.Y - center.Y
-					local deadzone = tonumber(fAimDeadzone:get()) or 1.5
-					if math.sqrt(rawDx * rawDx + rawDy * rawDy) > deadzone then
-						local gain = tonumber(fAimGain:get()) or 1.35
-						mouseAccumX += rawDx * alpha * gain
-						mouseAccumY += rawDy * alpha * gain
-						local stepX = (mouseAccumX >= 0) and math.floor(mouseAccumX) or math.ceil(mouseAccumX)
-						local stepY = (mouseAccumY >= 0) and math.floor(mouseAccumY) or math.ceil(mouseAccumY)
-						if stepX ~= 0 or stepY ~= 0 then
-							mouseAccumX -= stepX
-							mouseAccumY -= stepY
-							mousemoverel(stepX, stepY)
-						end
+					local targetDx, targetDy
+					if inMatch then
+						local rel = cam.CFrame:PointToObjectSpace(aimPos)
+						local yawErrDeg = math.deg(math.atan2(rel.X, -rel.Z))
+						local pitchErrDeg = math.deg(math.atan2(rel.Y, math.sqrt(rel.X * rel.X + rel.Z * rel.Z)))
+						local sens = math.max(tonumber(LocalPlayer:GetAttribute("Sensitivity")) or 0.12, 0.02)
+						targetDx = yawErrDeg / sens
+						targetDy = -pitchErrDeg / sens
 					else
-						mouseAccumX, mouseAccumY = 0, 0
+						targetDx = vp.X - center.X
+						targetDy = vp.Y - center.Y
 					end
+					mouseAccumX += targetDx * alpha
+					mouseAccumY += targetDy * alpha
+					local stepX = (mouseAccumX >= 0) and math.floor(mouseAccumX) or math.ceil(mouseAccumX)
+					local stepY = (mouseAccumY >= 0) and math.floor(mouseAccumY) or math.ceil(mouseAccumY)
+					if stepX ~= 0 or stepY ~= 0 then
+						mouseAccumX -= stepX
+						mouseAccumY -= stepY
+						mousemoverel(stepX, stepY)
+					end
+				else
+					mouseAccumX, mouseAccumY = 0, 0
 				end
 			else
 				local goalCF = CFrame.lookAt(camPos, aimPos)
@@ -896,9 +917,13 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 				trigLastFired = now
 				trigFiring = true
 				task.spawn(function()
-					if type(mouse1press) == "function" and type(mouse1release) == "function" then
+					if inMatch and CounterstrafeWeapon and type(CounterstrafeWeapon.setTrigger) == "function" then
+						pcall(CounterstrafeWeapon.setTrigger, true)
+						task.wait(0.05)
+						pcall(CounterstrafeWeapon.setTrigger, false)
+					elseif type(mouse1press) == "function" and type(mouse1release) == "function" then
 						pcall(mouse1press)
-						task.wait(0.025)
+						task.wait(0.04)
 						pcall(mouse1release)
 					elseif type(mouse1click) == "function" then
 						pcall(mouse1click)
@@ -924,8 +949,13 @@ trackConn(RunService.RenderStepped:Connect(function(dt)
 	local mousePos = UserInputService:GetMouseLocation()
 
 	local activeKeys = {}
+	local espTargets = nil
 	if espOn or chamsOn then
-		local espTargets = collectTargets(fEspTeam:get(), fEspMatchOnly:get())
+		if aimTargets and fEspTeam:get() == fAimTeam:get() then
+			espTargets = aimTargets
+		else
+			espTargets = collectTargets(fEspTeam:get())
+		end
 		for _, t in ipairs(espTargets) do
 			local key = t.key
 			local char = t.char
@@ -1093,6 +1123,9 @@ _G.PawHubUnload = function()
 	if UNLOADED then return end
 	saveHiddenConfig()
 	UNLOADED = true
+	if CounterstrafeWeapon and type(CounterstrafeWeapon.setTrigger) == "function" then
+		pcall(CounterstrafeWeapon.setTrigger, false)
+	end
 	for _, conn in ipairs(connections) do
 		pcall(function() conn:Disconnect() end)
 	end

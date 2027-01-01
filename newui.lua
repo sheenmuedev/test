@@ -483,13 +483,20 @@ function Library:watermark(props)
 	props = props or {}
 	local mark = { text = props.text or self.name, live = true }
 
-	local height = 26
+	local height = 28
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
-		Size = UDim2.new(0, 180, 0, height),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 0, height),
 		ZIndex = 50,
 	})
+	new("UISizeConstraint", {
+		MinSize = Vector2.new(96, height),
+		MaxSize = Vector2.new(720, height),
+		Parent = outline,
+	})
+
 	local inner = bordered(outline, DARK, LINE, {
 		Position = UDim2.new(0, 2, 0, 2),
 		Size = UDim2.new(1, -4, 1, -4),
@@ -501,7 +508,8 @@ function Library:watermark(props)
 		ZIndex = 53,
 	}, true)
 
-	local logoSize = 13
+	local logoSize = 14
+	local leftPad = 8
 	if self.logo then
 		local image = new("ImageLabel", {
 			Parent = inner,
@@ -515,64 +523,47 @@ function Library:watermark(props)
 			ZIndex = 53,
 		})
 		loadLogo(image, self.logo)
+		leftPad = 7 + logoSize + 6
 	end
 
-	local leftPad = self.logo and (7 + logoSize + 6) or 9
-	local rightPad = 9
-	local wmTextSize = math.clamp(self.textsize or 12, 11, 13)
-
+	local rightPad = 10
 	local label = self:label(inner, "", {
 		Position = UDim2.new(0, leftPad, 0, 2),
-		Size = UDim2.new(1, -(leftPad + rightPad), 1, -2),
-		TextSize = wmTextSize,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 1, -2),
 		TextYAlignment = Enum.TextYAlignment.Center,
 		ZIndex = 53,
 	})
 
-	local lastWidth = 0
-	local function measureText(str)
-		local fontEnum = typeof(label.Font) == "EnumItem" and label.Font or Enum.Font.Code
-		if TextService.GetTextBoundsAsync then
-			local ok, bounds = pcall(function()
-				local params = Instance.new("GetTextBoundsParams")
-				params.Text = str
-				params.Size = label.TextSize
-				params.Font = Font.fromEnum(fontEnum)
-				params.Width = 2000
-				return TextService:GetTextBoundsAsync(params)
-			end)
-			if ok and bounds then
-				return bounds.X
-			end
-		end
-		local ok, size = pcall(function()
-			return TextService:GetTextSize(str, label.TextSize, fontEnum, Vector2.new(2000, height))
-		end)
-		return ok and size.X or (#str * (label.TextSize * 0.6))
+	-- Reserves horizontal room inside `inner` so `outline` AutomaticSize includes rightPad
+	local spacer = frame(inner, {
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, leftPad, 0, 0),
+		Size = UDim2.new(1, 0, 1, 0),
+		ZIndex = 51,
+	})
+	new("UIPadding", {
+		PaddingRight = UDim.new(0, rightPad),
+		Parent = spacer,
+	})
+
+	local function syncWidth()
+		local textW = math.ceil(label.TextBounds.X)
+		if textW <= 0 then return end
+		-- 4px for outer/inner borders + leftPad + rightPad
+		local innerW = leftPad + textW + rightPad
+		spacer.Size = UDim2.new(0, innerW + 4, 1, 0)
 	end
 
-	local function resizeWatermark(instant)
-		local maxWidth = math.max(220, math.floor((self.screen.AbsoluteSize.X or 1280) * 0.55))
-		local rawW = math.ceil(measureText(label.Text)) + leftPad + rightPad + 8
-		local width = math.clamp(rawW, 90, maxWidth)
-		if width == lastWidth then return end
-		lastWidth = width
-		local goal = UDim2.new(0, width, 0, height)
-		if instant then
-			outline.Size = goal
-		else
-			tween(outline, FAST_TWEEN, { Size = goal })
-		end
-	end
-
-	local function setText(str, instant)
+	local function setText(str)
 		if label.Text == str then return end
 		label.Text = str
-		resizeWatermark(instant)
+		task.defer(syncWidth)
 	end
 
-	self:connect(label:GetPropertyChangedSignal("Font"), function() resizeWatermark(false) end)
-	self:connect(label:GetPropertyChangedSignal("TextSize"), function() resizeWatermark(false) end)
+	self:connect(label:GetPropertyChangedSignal("TextBounds"), syncWidth)
+	self:connect(label:GetPropertyChangedSignal("Font"), syncWidth)
+	self:connect(label:GetPropertyChangedSignal("TextSize"), syncWidth)
 
 	local wmFrom, wmStart, wmDragging
 	self:drag(hitbox(inner, 54), function(input)
@@ -592,7 +583,7 @@ function Library:watermark(props)
 
 	function mark:set(text)
 		self.live = false
-		setText(tostring(text), false)
+		setText(tostring(text))
 	end
 
 	function mark:update(content)
@@ -626,7 +617,7 @@ function Library:watermark(props)
 		return string.format("%s / fps: %d / %dms / %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
 	end
 
-	setText(formatLive(60), true)
+	setText(formatLive(60))
 
 	local frames, elapsed = 0, 0
 	self._watermarkStep = function(dt)
@@ -635,7 +626,7 @@ function Library:watermark(props)
 		elapsed += dt
 		if elapsed < 0.5 then return end
 		local fps = math.floor(frames / elapsed + 0.5)
-		setText(formatLive(fps), false)
+		setText(formatLive(fps))
 		frames, elapsed = 0, 0
 	end
 

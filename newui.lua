@@ -484,7 +484,7 @@ function Library:watermark(props)
 	local mark = { text = props.text or self.name, live = true }
 
 	local height = props.height or 28
-	local extraWidth = 5
+	local extraWidth = props.extraWidth or 40
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
@@ -492,7 +492,7 @@ function Library:watermark(props)
 		ZIndex = 50,
 	})
 	new("UISizeConstraint", {
-		MinSize = Vector2.new(props.minWidth or 160, height),
+		MinSize = Vector2.new(props.minWidth or 220, height),
 		MaxSize = Vector2.new(props.maxWidth or 960, height),
 		Parent = outline,
 	})
@@ -633,9 +633,6 @@ function Library:watermark(props)
 
 	return mark
 end
-
-
-
 
 function Library:notify(props)
 	if not self.toasts then

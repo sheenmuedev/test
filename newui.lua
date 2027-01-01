@@ -492,9 +492,10 @@ function Library:watermark(props)
 		Size = UDim2.new(1, -4, 1, -4),
 		ZIndex = 51,
 	})
+	-- Sits cleanly inside the 1px border
 	self:shimmerBar(inner, {
-		Position = UDim2.new(0, 0, 0, 0),
-		Size = UDim2.new(1, 0, 0, 2),
+		Position = UDim2.new(0, 1, 0, 1),
+		Size = UDim2.new(1, -2, 0, 2),
 		ZIndex = 53,
 	}, true)
 
@@ -513,19 +514,29 @@ function Library:watermark(props)
 		loadLogo(image, self.logo)
 	end
 
-	local leftPad = self.logo and 26 or 9
-	local extraPad = self.logo and 40 or 22
-	local label = self:label(inner, mark.text, {
-		Position = UDim2.new(0, leftPad, 0, 1),
-		Size = UDim2.new(1, -(leftPad + 8), 1, -1),
+	local leftPad = self.logo and 26 or 10
+	local rightPad = 10
+	local label = self:label(inner, "", {
+		Position = UDim2.new(0, leftPad, 0, 2),
+		Size = UDim2.new(1, -(leftPad + rightPad), 1, -2),
+		TextYAlignment = Enum.TextYAlignment.Center,
 		ZIndex = 53,
 	})
 
 	local function resizeWatermark()
-		outline.Size = UDim2.new(0, math.ceil(label.TextBounds.X) + extraPad, 0, 28)
+		local bounds = TextService:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(2000, 28))
+		local width = math.ceil(bounds.X) + leftPad + rightPad + 6
+		outline.Size = UDim2.new(0, width, 0, 28)
 	end
-	resizeWatermark()
-	self:connect(label:GetPropertyChangedSignal("TextBounds"), resizeWatermark)
+
+	local function setText(str)
+		if label.Text == str then return end
+		label.Text = str
+		resizeWatermark()
+	end
+
+	self:connect(label:GetPropertyChangedSignal("Font"), resizeWatermark)
+	self:connect(label:GetPropertyChangedSignal("TextSize"), resizeWatermark)
 
 	local wmFrom, wmStart, wmDragging
 	self:drag(hitbox(inner, 54), function(input)
@@ -545,7 +556,7 @@ function Library:watermark(props)
 
 	function mark:set(text)
 		self.live = false
-		label.Text = text
+		setText(tostring(text))
 	end
 
 	function mark:update(content)
@@ -567,17 +578,24 @@ function Library:watermark(props)
 		outline.Visible = state
 	end
 
+	local function getPing()
+		local ok, ping = pcall(function()
+			return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+		end)
+		return ok and math.floor(ping + 0.5) or 0
+	end
+
+	-- Populate immediately so it doesn't jump in size after 0.5s
+	setText(string.format("%s  /  fps:60  /  %dms  /  %s", mark.text, getPing(), os.date("%H:%M:%S")))
+
 	local frames, elapsed = 0, 0
 	self._watermarkStep = function(dt)
 		if not outline.Visible or not mark.live then return end
 		frames += 1
 		elapsed += dt
 		if elapsed < 0.5 then return end
-		local ok, ping = pcall(function()
-			return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
-		end)
-		label.Text = string.format("%s  /  fps:%d  /  %dms  /  %s",
-			mark.text, math.floor(frames / elapsed + 0.5), ok and math.floor(ping) or 0, os.date("%H:%M:%S"))
+		local fps = math.floor(frames / elapsed + 0.5)
+		setText(string.format("%s  /  fps:%d  /  %dms  /  %s", mark.text, fps, getPing(), os.date("%H:%M:%S")))
 		frames, elapsed = 0, 0
 	end
 

@@ -483,10 +483,11 @@ function Library:watermark(props)
 	props = props or {}
 	local mark = { text = props.text or self.name, live = true }
 
+	local height = 22
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
-		Size = UDim2.new(0, 200, 0, 28),
+		Size = UDim2.new(0, 160, 0, height),
 		ZIndex = 50,
 	})
 	local inner = bordered(outline, DARK, LINE, {
@@ -494,19 +495,21 @@ function Library:watermark(props)
 		Size = UDim2.new(1, -4, 1, -4),
 		ZIndex = 51,
 	})
+	-- Slim top shimmer strip inside the inner border
 	self:shimmerBar(inner, {
 		Position = UDim2.new(0, 1, 0, 1),
-		Size = UDim2.new(1, -2, 0, 2),
+		Size = UDim2.new(1, -2, 0, 1),
 		ZIndex = 53,
 	}, true)
 
+	local logoSize = 11
 	if self.logo then
 		local image = new("ImageLabel", {
 			Parent = inner,
 			BackgroundTransparency = 1,
 			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 7, 0.5, 1),
-			Size = UDim2.new(0, 13, 0, 13),
+			Position = UDim2.new(0, 6, 0.5, 0),
+			Size = UDim2.new(0, logoSize, 0, logoSize),
 			ScaleType = Enum.ScaleType.Fit,
 			ImageColor3 = WHITE,
 			ImageTransparency = 0,
@@ -515,22 +518,37 @@ function Library:watermark(props)
 		loadLogo(image, self.logo)
 	end
 
-	local leftPad = self.logo and 26 or 10
-	local rightPad = 10
+	local leftPad = self.logo and (6 + logoSize + 5) or 7
+	local rightPad = 7
+	local wmTextSize = math.clamp((self.textsize or 13) - 2, 10, 12)
+
 	local label = self:label(inner, "", {
-		Position = UDim2.new(0, leftPad, 0, 2),
-		Size = UDim2.new(1, -(leftPad + rightPad), 1, -2),
+		Position = UDim2.new(0, leftPad, 0, 1),
+		Size = UDim2.new(1, -(leftPad + rightPad), 1, -1),
+		TextSize = wmTextSize,
 		TextYAlignment = Enum.TextYAlignment.Center,
 		ZIndex = 53,
 	})
 
 	local lastWidth = 0
+	local function measureText(str)
+		local fontEnum = typeof(label.Font) == "EnumItem" and label.Font or Enum.Font.Code
+		local ok, size = pcall(function()
+			return TextService:GetTextSize(str, label.TextSize, fontEnum, Vector2.new(2000, height))
+		end)
+		if ok then
+			return size.X
+		end
+		return #str * (label.TextSize * 0.6)
+	end
+
 	local function resizeWatermark(instant)
-		local bounds = TextService:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(2000, 28))
-		local width = math.ceil(bounds.X) + leftPad + rightPad + 6
+		local textW = math.ceil(measureText(label.Text))
+		-- +4 accounts for the 2px outer/inner border slack
+		local width = math.max(64, textW + leftPad + rightPad + 4)
 		if width == lastWidth then return end
 		lastWidth = width
-		local goal = UDim2.new(0, width, 0, 28)
+		local goal = UDim2.new(0, width, 0, height)
 		if instant then
 			outline.Size = goal
 		else
@@ -573,7 +591,7 @@ function Library:watermark(props)
 		for key in pairs(content) do table.insert(keys, key) end
 		table.sort(keys)
 		for _, key in ipairs(keys) do table.insert(parts, key .. ":" .. tostring(content[key])) end
-		self:set(table.concat(parts, "  /  "))
+		self:set(table.concat(parts, " / "))
 	end
 
 	function mark:updateside(side)
@@ -596,7 +614,7 @@ function Library:watermark(props)
 	end
 
 	local function formatLive(fps)
-		return string.format("%s  /  fps:%3d  /  %3dms  /  %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
+		return string.format("%s / fps:%d / %dms / %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
 	end
 
 	setText(formatLive(60), true)

@@ -483,23 +483,25 @@ function Library:watermark(props)
 	props = props or {}
 	local mark = { text = props.text or self.name, live = true }
 
-	local height = props.height or 28
-	local extraWidth = props.extraWidth or 40
+	local height = props.height or 26
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
-		Size = UDim2.new(0, 260, 0, height),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 0, height),
 		ZIndex = 50,
 	})
-	new("UISizeConstraint", {
-		MinSize = Vector2.new(props.minWidth or 100, height),
-		MaxSize = Vector2.new(props.maxWidth or 960, height),
+	new("UIPadding", {
+		PaddingTop = UDim.new(0, 2),
+		PaddingBottom = UDim.new(0, 2),
+		PaddingLeft = UDim.new(0, 2),
+		PaddingRight = UDim.new(0, 2),
 		Parent = outline,
 	})
 
 	local inner = bordered(outline, DARK, LINE, {
-		Position = UDim2.new(0, 2, 0, 2),
-		Size = UDim2.new(1, -4, 1, -4),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 1, 0),
 		ZIndex = 51,
 	})
 	self:shimmerBar(inner, {
@@ -508,63 +510,42 @@ function Library:watermark(props)
 		ZIndex = 53,
 	}, true)
 
-	local logoSize = 14
-	local leftPad = 10
+	local row = frame(inner, {
+		BackgroundTransparency = 1,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Position = UDim2.new(0, 0, 0, 1),
+		Size = UDim2.new(0, 0, 1, -1),
+		ZIndex = 52,
+	})
+	new("UIPadding", {
+		PaddingLeft = UDim.new(0, 8),
+		PaddingRight = UDim.new(0, 8),
+		Parent = row,
+	})
+	local rowLayout = list(row, 6, "Horizontal")
+	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+
 	if self.logo then
 		local image = new("ImageLabel", {
-			Parent = inner,
+			Parent = row,
 			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 7, 0.5, 1),
-			Size = UDim2.new(0, logoSize, 0, logoSize),
+			LayoutOrder = 1,
+			Size = UDim2.new(0, 13, 0, 13),
 			ScaleType = Enum.ScaleType.Fit,
 			ImageColor3 = WHITE,
 			ImageTransparency = 0,
 			ZIndex = 53,
 		})
 		loadLogo(image, self.logo)
-		leftPad = 7 + logoSize + 7
 	end
 
-	local rightPad = 12
-	local label = self:label(inner, "", {
-		Position = UDim2.new(0, leftPad, 0, 2),
-		Size = UDim2.new(1, -(leftPad + rightPad), 1, -2),
+	local label = self:label(row, "", {
+		LayoutOrder = 2,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 1, 0),
 		TextYAlignment = Enum.TextYAlignment.Center,
 		ZIndex = 53,
 	})
-
-	local lastWidth = 0
-	local function measureWidth(str)
-		local fontEnum = typeof(label.Font) == "EnumItem" and label.Font or Enum.Font.Code
-		local ok, size = pcall(function()
-			return TextService:GetTextSize(str, label.TextSize, fontEnum, Vector2.new(2000, height))
-		end)
-		local boundsW = label.TextBounds.X
-		local measured = ok and math.max(size.X, boundsW) or math.max(#str * (label.TextSize * 0.65), boundsW)
-		return math.ceil(measured) + leftPad + rightPad + extraWidth
-	end
-
-	local function resizeWatermark(instant)
-		local width = measureWidth(label.Text)
-		if width == lastWidth then return end
-		lastWidth = width
-		local goal = UDim2.new(0, width, 0, height)
-		if instant then
-			outline.Size = goal
-		else
-			tween(outline, FAST_TWEEN, { Size = goal })
-		end
-	end
-
-	local function setText(str, instant)
-		if label.Text == str then return end
-		label.Text = str
-		resizeWatermark(instant)
-	end
-
-	self:connect(label:GetPropertyChangedSignal("Font"), function() resizeWatermark(false) end)
-	self:connect(label:GetPropertyChangedSignal("TextSize"), function() resizeWatermark(false) end)
 
 	local wmFrom, wmStart, wmDragging
 	self:drag(hitbox(inner, 54), function(input)
@@ -584,7 +565,7 @@ function Library:watermark(props)
 
 	function mark:set(text)
 		self.live = false
-		setText(tostring(text), false)
+		label.Text = tostring(text)
 	end
 
 	function mark:update(content)
@@ -618,7 +599,7 @@ function Library:watermark(props)
 		return string.format("%s / fps: %d / %dms / %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
 	end
 
-	setText(formatLive(60), true)
+	label.Text = formatLive(60)
 
 	local frames, elapsed = 0, 0
 	self._watermarkStep = function(dt)
@@ -627,12 +608,13 @@ function Library:watermark(props)
 		elapsed += dt
 		if elapsed < 0.5 then return end
 		local fps = math.floor(frames / elapsed + 0.5)
-		setText(formatLive(fps), false)
+		label.Text = formatLive(fps)
 		frames, elapsed = 0, 0
 	end
 
 	return mark
 end
+
 
 function Library:notify(props)
 	if not self.toasts then

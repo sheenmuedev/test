@@ -483,11 +483,11 @@ function Library:watermark(props)
 	props = props or {}
 	local mark = { text = props.text or self.name, live = true }
 
-	local height = 22
+	local height = 26
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
-		Size = UDim2.new(0, 140, 0, height),
+		Size = UDim2.new(0, 180, 0, height),
 		ZIndex = 50,
 	})
 	local inner = bordered(outline, DARK, LINE, {
@@ -497,17 +497,17 @@ function Library:watermark(props)
 	})
 	self:shimmerBar(inner, {
 		Position = UDim2.new(0, 1, 0, 1),
-		Size = UDim2.new(1, -2, 0, 1),
+		Size = UDim2.new(1, -2, 0, 2),
 		ZIndex = 53,
 	}, true)
 
-	local logoSize = 11
+	local logoSize = 13
 	if self.logo then
 		local image = new("ImageLabel", {
 			Parent = inner,
 			BackgroundTransparency = 1,
 			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 5, 0.5, 0),
+			Position = UDim2.new(0, 7, 0.5, 1),
 			Size = UDim2.new(0, logoSize, 0, logoSize),
 			ScaleType = Enum.ScaleType.Fit,
 			ImageColor3 = WHITE,
@@ -517,36 +517,44 @@ function Library:watermark(props)
 		loadLogo(image, self.logo)
 	end
 
-	local leftPad = self.logo and (5 + logoSize + 4) or 6
-	local rightPad = 6
-	local wmTextSize = math.clamp((self.textsize or 13) - 2, 10, 11)
+	local leftPad = self.logo and (7 + logoSize + 6) or 9
+	local rightPad = 9
+	local wmTextSize = math.clamp(self.textsize or 12, 11, 13)
 
 	local label = self:label(inner, "", {
-		Position = UDim2.new(0, leftPad, 0, 1),
-		Size = UDim2.new(1, -(leftPad + rightPad), 1, -1),
+		Position = UDim2.new(0, leftPad, 0, 2),
+		Size = UDim2.new(1, -(leftPad + rightPad), 1, -2),
 		TextSize = wmTextSize,
 		TextYAlignment = Enum.TextYAlignment.Center,
-		ClipsDescendants = true,
 		ZIndex = 53,
 	})
 
 	local lastWidth = 0
 	local function measureText(str)
 		local fontEnum = typeof(label.Font) == "EnumItem" and label.Font or Enum.Font.Code
-		local ok, size = pcall(function()
-			return TextService:GetTextSize(str, label.TextSize, fontEnum, Vector2.new(1000, height))
-		end)
-		if ok then
-			-- Code/monospace GetTextSize pads ~12-18% wider than rendered glyphs
-			return size.X * 0.86
+		if TextService.GetTextBoundsAsync then
+			local ok, bounds = pcall(function()
+				local params = Instance.new("GetTextBoundsParams")
+				params.Text = str
+				params.Size = label.TextSize
+				params.Font = Font.fromEnum(fontEnum)
+				params.Width = 2000
+				return TextService:GetTextBoundsAsync(params)
+			end)
+			if ok and bounds then
+				return bounds.X
+			end
 		end
-		return #str * (label.TextSize * 0.52)
+		local ok, size = pcall(function()
+			return TextService:GetTextSize(str, label.TextSize, fontEnum, Vector2.new(2000, height))
+		end)
+		return ok and size.X or (#str * (label.TextSize * 0.6))
 	end
 
 	local function resizeWatermark(instant)
-		local maxWidth = math.max(180, math.floor((self.screen.AbsoluteSize.X or 1280) * 0.35))
+		local maxWidth = math.max(220, math.floor((self.screen.AbsoluteSize.X or 1280) * 0.55))
 		local rawW = math.ceil(measureText(label.Text)) + leftPad + rightPad + 8
-		local width = math.clamp(rawW, 64, maxWidth)
+		local width = math.clamp(rawW, 90, maxWidth)
 		if width == lastWidth then return end
 		lastWidth = width
 		local goal = UDim2.new(0, width, 0, height)
@@ -591,8 +599,8 @@ function Library:watermark(props)
 		local keys, parts = {}, {}
 		for key in pairs(content) do table.insert(keys, key) end
 		table.sort(keys)
-		for _, key in ipairs(keys) do table.insert(parts, key .. ":" .. tostring(content[key])) end
-		self:set(table.concat(parts, "/"))
+		for _, key in ipairs(keys) do table.insert(parts, key .. ": " .. tostring(content[key])) end
+		self:set(table.concat(parts, " / "))
 	end
 
 	function mark:updateside(side)
@@ -615,7 +623,7 @@ function Library:watermark(props)
 	end
 
 	local function formatLive(fps)
-		return string.format("%s/%dfps/%dms/%s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
+		return string.format("%s / fps: %d / %dms / %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
 	end
 
 	setText(formatLive(60), true)
@@ -633,6 +641,7 @@ function Library:watermark(props)
 
 	return mark
 end
+
 
 
 function Library:notify(props)

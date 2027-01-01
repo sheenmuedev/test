@@ -5,12 +5,13 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local ContentProvider = game:GetService("ContentProvider")
+local TextService = game:GetService("TextService")
 
 local LOGO_ASSET = "rbxthumb://type=Asset&id=93412362723378&w=150&h=150"
 
 local player = Players.LocalPlayer
 
--- Palette (unchanged)
+-- Palette
 local BLACK = Color3.fromRGB(8, 8, 10)
 local EDGE = Color3.fromRGB(14, 14, 16)
 local DARK = Color3.fromRGB(16, 16, 18)
@@ -25,6 +26,7 @@ local MUTED = Color3.fromRGB(112, 112, 120)
 local ACCENT = Color3.fromRGB(172, 152, 204)
 
 local FAST_TWEEN = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local SLIDER_TWEEN = TweenInfo.new(0.07, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local MENU_TWEEN = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local Library = {}
@@ -492,7 +494,6 @@ function Library:watermark(props)
 		Size = UDim2.new(1, -4, 1, -4),
 		ZIndex = 51,
 	})
-	-- Sits cleanly inside the 1px border
 	self:shimmerBar(inner, {
 		Position = UDim2.new(0, 1, 0, 1),
 		Size = UDim2.new(1, -2, 0, 2),
@@ -523,20 +524,28 @@ function Library:watermark(props)
 		ZIndex = 53,
 	})
 
-	local function resizeWatermark()
+	local lastWidth = 0
+	local function resizeWatermark(instant)
 		local bounds = TextService:GetTextSize(label.Text, label.TextSize, label.Font, Vector2.new(2000, 28))
 		local width = math.ceil(bounds.X) + leftPad + rightPad + 6
-		outline.Size = UDim2.new(0, width, 0, 28)
+		if width == lastWidth then return end
+		lastWidth = width
+		local goal = UDim2.new(0, width, 0, 28)
+		if instant then
+			outline.Size = goal
+		else
+			tween(outline, FAST_TWEEN, { Size = goal })
+		end
 	end
 
-	local function setText(str)
+	local function setText(str, instant)
 		if label.Text == str then return end
 		label.Text = str
-		resizeWatermark()
+		resizeWatermark(instant)
 	end
 
-	self:connect(label:GetPropertyChangedSignal("Font"), resizeWatermark)
-	self:connect(label:GetPropertyChangedSignal("TextSize"), resizeWatermark)
+	self:connect(label:GetPropertyChangedSignal("Font"), function() resizeWatermark(false) end)
+	self:connect(label:GetPropertyChangedSignal("TextSize"), function() resizeWatermark(false) end)
 
 	local wmFrom, wmStart, wmDragging
 	self:drag(hitbox(inner, 54), function(input)
@@ -556,7 +565,7 @@ function Library:watermark(props)
 
 	function mark:set(text)
 		self.live = false
-		setText(tostring(text))
+		setText(tostring(text), false)
 	end
 
 	function mark:update(content)
@@ -570,7 +579,8 @@ function Library:watermark(props)
 	function mark:updateside(side)
 		local data = SIDES[(string.gsub(string.lower(side), "%s", ""))]
 		if data then
-			outline.AnchorPoint, outline.Position = data[1], data[2]
+			outline.AnchorPoint = data[1]
+			tween(outline, FAST_TWEEN, { Position = data[2] })
 		end
 	end
 
@@ -585,8 +595,11 @@ function Library:watermark(props)
 		return ok and math.floor(ping + 0.5) or 0
 	end
 
-	-- Populate immediately so it doesn't jump in size after 0.5s
-	setText(string.format("%s  /  fps:60  /  %dms  /  %s", mark.text, getPing(), os.date("%H:%M:%S")))
+	local function formatLive(fps)
+		return string.format("%s  /  fps:%3d  /  %3dms  /  %s", mark.text, fps, getPing(), os.date("%H:%M:%S"))
+	end
+
+	setText(formatLive(60), true)
 
 	local frames, elapsed = 0, 0
 	self._watermarkStep = function(dt)
@@ -595,7 +608,7 @@ function Library:watermark(props)
 		elapsed += dt
 		if elapsed < 0.5 then return end
 		local fps = math.floor(frames / elapsed + 0.5)
-		setText(string.format("%s  /  fps:%d  /  %dms  /  %s", mark.text, fps, getPing(), os.date("%H:%M:%S")))
+		setText(formatLive(fps), false)
 		frames, elapsed = 0, 0
 	end
 
@@ -725,9 +738,15 @@ local function addTab(window, group, bar, name, content)
 			local active = other == tab
 			other.active = active
 			other.content.Visible = active
-			other.underline.Visible = active
 			tween(other.holder, FAST_TWEEN, { BackgroundTransparency = active and 0 or 1 })
 			tween(other.label, FAST_TWEEN, { TextColor3 = active and WHITE or MUTED })
+			if active then
+				other.underline.Visible = true
+				other.underline.Size = UDim2.new(0, 0, 0, 2)
+				tween(other.underline, FAST_TWEEN, { Size = UDim2.new(0.82, 0, 0, 2) })
+			else
+				other.underline.Visible = false
+			end
 		end
 	end
 
@@ -999,7 +1018,7 @@ function Section:slider(props)
 
 	local element = self:element(props, clean(props.def or min), function(v)
 		local ratio = max > min and (v - min) / (max - min) or 0
-		bar.Size = UDim2.new(ratio, 0, 1, 0)
+		tween(bar, SLIDER_TWEEN, { Size = UDim2.new(ratio, 0, 1, 0) })
 		valueLabel.Text = tostring(v) .. suffix
 	end)
 
@@ -1050,6 +1069,7 @@ local function chooser(section, props, mode)
 	local menu = new("ScrollingFrame", {
 		Parent = window.popupLayer,
 		Visible = false,
+		ClipsDescendants = true,
 		ZIndex = 92,
 		BackgroundColor3 = INPUT_BG,
 		BorderColor3 = LINE,
@@ -1092,10 +1112,18 @@ local function chooser(section, props, mode)
 		draw()
 	end)
 
+	local isOpen = false
 	local function close()
-		menu.Visible = false
+		if not isOpen then return end
+		isOpen = false
 		sign.Text = "+"
-		box.BorderColor3 = LINE
+		tween(box, FAST_TWEEN, { BorderColor3 = LINE })
+		local t = tween(menu, FAST_TWEEN, { Size = UDim2.fromOffset(menu.AbsoluteSize.X, 0) })
+		t.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and not isOpen then
+				menu.Visible = false
+			end
+		end)
 	end
 	table.insert(window.popups, { holder = menu, anchor = box, close = close })
 
@@ -1160,23 +1188,25 @@ local function chooser(section, props, mode)
 
 	local click = hitbox(box, 4)
 	window:connect(click.MouseEnter, function()
-		if not menu.Visible then tween(box, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
+		if not isOpen then tween(box, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
 	end)
 	window:connect(click.MouseLeave, function()
-		if not menu.Visible then tween(box, FAST_TWEEN, { BorderColor3 = LINE }) end
+		if not isOpen then tween(box, FAST_TWEEN, { BorderColor3 = LINE }) end
 	end)
 	window:connect(click.MouseButton1Click, function()
-		local opening = not menu.Visible
+		local opening = not isOpen
 		window:closepopups(menu)
 		if opening then
+			isOpen = true
 			local pos = box.AbsolutePosition
 			local size = box.AbsoluteSize
 			local visible = math.clamp(#options, 1, maxVisible)
 			menu.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2)
-			menu.Size = UDim2.fromOffset(size.X, visible * 18)
+			menu.Size = UDim2.fromOffset(size.X, 0)
 			menu.Visible = true
 			sign.Text = "-"
-			box.BorderColor3 = window.accent
+			tween(box, FAST_TWEEN, { BorderColor3 = window.accent })
+			tween(menu, FAST_TWEEN, { Size = UDim2.fromOffset(size.X, visible * 18) })
 		else
 			close()
 		end
@@ -1289,6 +1319,7 @@ function Section:colorpicker(props)
 	-- Parented to popupLayer so it never clips
 	local popup = bordered(window.popupLayer, DARK, LINE, {
 		Size = UDim2.fromOffset(180, 158),
+		ClipsDescendants = true,
 		ZIndex = 92,
 	})
 	popup.Visible = false
@@ -1364,29 +1395,40 @@ function Section:colorpicker(props)
 		end
 	end)
 
+	local isOpen = false
 	local function close()
-		popup.Visible = false
-		swatch.BorderColor3 = LINE
+		if not isOpen then return end
+		isOpen = false
+		tween(swatch, FAST_TWEEN, { BorderColor3 = LINE })
+		local t = tween(popup, FAST_TWEEN, { Size = UDim2.fromOffset(popup.AbsoluteSize.X, 0) })
+		t.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and not isOpen then
+				popup.Visible = false
+			end
+		end)
 	end
 	table.insert(window.popups, { holder = popup, anchor = row, close = close })
 
 	local click = hitbox(row)
 	window:connect(click.MouseEnter, function()
-		if not popup.Visible then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
+		if not isOpen then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
 	end)
 	window:connect(click.MouseLeave, function()
-		if not popup.Visible then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE }) end
+		if not isOpen then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE }) end
 	end)
 	window:connect(click.MouseButton1Click, function()
-		local opening = not popup.Visible
+		local opening = not isOpen
 		window:closepopups(popup)
 		if opening then
+			isOpen = true
 			local pos = row.AbsolutePosition
 			local size = row.AbsoluteSize
-			popup.Size = UDim2.fromOffset(math.max(size.X, 175), 158)
+			local targetW = math.max(size.X, 175)
 			popup.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 4)
+			popup.Size = UDim2.fromOffset(targetW, 0)
 			popup.Visible = true
-			swatch.BorderColor3 = window.accent
+			tween(swatch, FAST_TWEEN, { BorderColor3 = window.accent })
+			tween(popup, FAST_TWEEN, { Size = UDim2.fromOffset(targetW, 158) })
 		else
 			close()
 		end

@@ -492,7 +492,7 @@ function Library:watermark(props)
 		ZIndex = 50,
 	})
 	new("UISizeConstraint", {
-		MinSize = Vector2.new(props.minWidth or 220, height),
+		MinSize = Vector2.new(props.minWidth or 100, height),
 		MaxSize = Vector2.new(props.maxWidth or 960, height),
 		Parent = outline,
 	})

@@ -10,7 +10,7 @@ local LOGO_ASSET = "rbxthumb://type=Asset&id=93412362723378&w=150&h=150"
 
 local player = Players.LocalPlayer
 
--- Palette matched to reference screenshot
+-- Palette (unchanged)
 local BLACK = Color3.fromRGB(8, 8, 10)
 local EDGE = Color3.fromRGB(14, 14, 16)
 local DARK = Color3.fromRGB(16, 16, 18)
@@ -18,10 +18,14 @@ local BASE = Color3.fromRGB(19, 19, 22)
 local RAISED = Color3.fromRGB(24, 24, 28)
 local INPUT_BG = Color3.fromRGB(12, 12, 14)
 local LINE = Color3.fromRGB(34, 34, 38)
+local LINE_HOVER = Color3.fromRGB(52, 52, 60)
 local LINE_SOFT = Color3.fromRGB(26, 26, 30)
 local WHITE = Color3.fromRGB(232, 232, 238)
 local MUTED = Color3.fromRGB(112, 112, 120)
 local ACCENT = Color3.fromRGB(172, 152, 204)
+
+local FAST_TWEEN = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local MENU_TWEEN = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local Library = {}
 Library.__index = Library
@@ -41,6 +45,12 @@ local function new(class, props)
 	end
 	object.Parent = parent
 	return object
+end
+
+local function tween(obj, info, goals)
+	local t = TweenService:Create(obj, info or FAST_TWEEN, goals)
+	t:Play()
+	return t
 end
 
 local function frame(parent, props)
@@ -99,16 +109,24 @@ local function isMove(input)
 	return input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch
 end
 
+local function pointInGui(gui, pos)
+	if not gui or not gui.Visible then return false end
+	local p = gui.AbsolutePosition
+	local s = gui.AbsoluteSize
+	return pos.X >= p.X and pos.X <= p.X + s.X and pos.Y >= p.Y and pos.Y <= p.Y + s.Y
+end
+
 local function loadLogo(image, source)
 	task.spawn(function()
 		local function try(url)
+			if not image.Parent then return false end
 			image.Image = url
 			pcall(function() ContentProvider:PreloadAsync({ image }) end)
 			local started = os.clock()
-			while not image.IsLoaded and os.clock() - started < 3 do
+			while image.Parent and not image.IsLoaded and os.clock() - started < 3 do
 				task.wait(0.1)
 			end
-			return image.IsLoaded
+			return image.Parent ~= nil and image.IsLoaded
 		end
 
 		if try(source) then return end
@@ -120,13 +138,14 @@ local function loadLogo(image, source)
 			local ok, texture = pcall(function()
 				return game:GetObjects("rbxassetid://" .. id)[1].Texture
 			end)
-			if ok and try(texture) then return end
+			if ok and texture and try(texture) then return end
 
 			if try("rbxthumb://type=Asset&id=" .. id .. "&w=420&h=420") then return end
 		end
 
-		image.Image = source
-		warn("[Paw.hub] logo did not load: " .. source .. " (check the asset is an approved image)")
+		if image.Parent then
+			image.Image = source
+		end
 	end)
 end
 
@@ -153,7 +172,7 @@ function Library:paint(fn)
 	fn(self.accent)
 end
 
-function Library:shimmerBar(parent, props)
+function Library:shimmerBar(parent, props, alwaysAnimate)
 	props = props or {}
 	props.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	local bar = frame(parent, props)
@@ -162,9 +181,11 @@ function Library:shimmerBar(parent, props)
 		Offset = Vector2.new(-1, 0),
 		Parent = bar,
 	})
-	table.insert(self.shimmers, grad)
+	table.insert(self.shimmers, { grad = grad, always = alwaysAnimate == true })
 	self:paint(function(c)
-		grad.Color = shimmerSequence(c)
+		if grad.Parent then
+			grad.Color = shimmerSequence(c)
+		end
 	end)
 	return bar
 end
@@ -191,35 +212,26 @@ local function hitbox(parent, zindex)
 	return new("TextButton", {
 		Parent = parent,
 		Text = "",
+		AutoButtonColor = false,
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 1, 0),
 		ZIndex = zindex or 3,
 	})
 end
 
-function Library:drag(target, onStart, onMove)
-	local active = false
+-- Single shared drag controller (2 global UIS listeners for the entire UI)
+function Library:drag(target, onStart, onMove, onEnd)
 	self:connect(target.InputBegan, function(input)
 		if isPress(input) then
-			active = true
+			self._activeDrag = { onMove = onMove, onEnd = onEnd }
 			onStart(input)
-		end
-	end)
-	self:connect(UserInputService.InputChanged, function(input)
-		if active and isMove(input) then
-			onMove(input)
-		end
-	end)
-	self:connect(UserInputService.InputEnded, function(input)
-		if isPress(input) then
-			active = false
 		end
 	end)
 end
 
 function Library:closepopups(except)
 	for _, popup in ipairs(self.popups) do
-		if popup.holder ~= except then
+		if popup.holder ~= except and popup.holder.Visible then
 			popup.close()
 		end
 	end
@@ -239,6 +251,7 @@ function Library.new(a, b)
 		shimmerSpeed = props.shimmerSpeed or 0.65,
 		logo = props.logo == false and nil or (type(props.logo) == "string" and props.logo or LOGO_ASSET),
 		connections = {}, painters = {}, shimmers = {}, texts = {}, pages = {}, popups = {}, flags = {},
+		_activeDrag = nil,
 	}, Library)
 
 	self.screen = new("ScreenGui", {
@@ -246,10 +259,48 @@ function Library.new(a, b)
 		DisplayOrder = 100,
 		ResetOnSpawn = false,
 		ZIndexBehavior = "Global",
-		Parent = player:WaitForChild("PlayerGui"),
+		Parent = props.parent or player:WaitForChild("PlayerGui"),
 	})
 
-	-- Outer dark double-bordered shell (no thick colored outer frame)
+	-- Dedicated top-level overlay so dropdowns & colorpickers never clip
+	self.popupLayer = frame(self.screen, {
+		Name = "PopupLayer",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 1, 0),
+		ZIndex = 90,
+	})
+
+	-- Shared drag & click-outside listeners
+	self:connect(UserInputService.InputChanged, function(input)
+		local drag = self._activeDrag
+		if drag and isMove(input) then
+			drag.onMove(input)
+		end
+	end)
+
+	self:connect(UserInputService.InputEnded, function(input)
+		local drag = self._activeDrag
+		if drag and isPress(input) then
+			self._activeDrag = nil
+			if drag.onEnd then drag.onEnd(input) end
+		end
+	end)
+
+	self:connect(UserInputService.InputBegan, function(input)
+		if not isPress(input) then return end
+		local pos = input.Position
+		for _, popup in ipairs(self.popups) do
+			if popup.holder.Visible then
+				local inPopup = pointInGui(popup.holder, pos)
+				local inAnchor = popup.anchor and pointInGui(popup.anchor, pos)
+				if not inPopup and not inAnchor then
+					popup.close()
+				end
+			end
+		end
+	end)
+
+	-- Outer dark double-bordered shell
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -289,7 +340,7 @@ function Library.new(a, b)
 		TextColor3 = WHITE,
 	})
 
-	-- Full-width sleek tab bar under titlebar
+	-- Sleek tab bar
 	local tabHolder = bordered(innerShell, BASE, LINE_SOFT, {
 		Position = UDim2.new(0, 6, 0, 26),
 		Size = UDim2.new(1, -12, 0, 24),
@@ -310,46 +361,60 @@ function Library.new(a, b)
 		Size = UDim2.new(1, -12, 1, -62),
 	})
 
-	-- Shimmer animation loop
+	-- Single unified RenderStepped loop (shimmer + optional watermark)
 	local shimmerTime = 0
 	self:connect(RunService.RenderStepped, function(dt)
-		if not self.shimmer then return end
-		shimmerTime = (shimmerTime + dt * self.shimmerSpeed) % 2.4
-		local offset = -1.2 + shimmerTime
-		for _, grad in ipairs(self.shimmers) do
-			if grad.Parent then
-				grad.Offset = Vector2.new(offset, 0)
+		if self.shimmer then
+			shimmerTime = (shimmerTime + dt * self.shimmerSpeed) % 2.4
+			local offset = Vector2.new(-1.2 + shimmerTime, 0)
+			local isOpen = self.open
+			for i = #self.shimmers, 1, -1 do
+				local entry = self.shimmers[i]
+				if not entry.grad.Parent then
+					table.remove(self.shimmers, i)
+				elseif isOpen or entry.always then
+					entry.grad.Offset = offset
+				end
 			end
+		end
+		if self._watermarkStep then
+			self._watermarkStep(dt)
 		end
 	end)
 
-	-- Dragging
+	-- Smooth window dragging (closes popups on drag start)
 	local from, start
 	self:drag(titlebar, function(input)
+		self:closepopups()
 		from, start = input.Position, outline.Position
 	end, function(input)
 		local d = input.Position - from
 		outline.Position = UDim2.new(start.X.Scale, start.X.Offset + d.X, start.Y.Scale, start.Y.Offset + d.Y)
 	end)
 
-	-- Toggle keybind
-	local open, busy, saved = true, false, outline.Position
+	-- Spam-safe toggle keybind
+	local saved = outline.Position
+	local activeTween
 	self:connect(UserInputService.InputBegan, function(input, processed)
-		if processed or busy or input.KeyCode ~= self.key then return end
-		busy = true
-		if open then
+		if processed or input.KeyCode ~= self.key then return end
+		if activeTween then
+			activeTween:Cancel()
+			activeTween = nil
+		end
+		if self.open then
 			saved = outline.Position
 			self:closepopups()
 		else
 			outline.Visible = true
 		end
-		open = not open
-		self.open = open
-		local goal = open and saved or UDim2.new(saved.X.Scale, saved.X.Offset, 1.6, 0)
-		TweenService:Create(outline, TweenInfo.new(0.35, Enum.EasingStyle.Quad), { Position = goal }):Play()
-		task.delay(0.35, function()
-			outline.Visible = open
-			busy = false
+		self.open = not self.open
+		local goal = self.open and saved or UDim2.new(saved.X.Scale, saved.X.Offset, 1.6, 0)
+		activeTween = tween(outline, MENU_TWEEN, { Position = goal })
+		local targetOpen = self.open
+		activeTween.Completed:Connect(function(state)
+			if state == Enum.PlaybackState.Completed and not targetOpen and not self.open then
+				outline.Visible = false
+			end
 		end)
 	end)
 
@@ -362,9 +427,12 @@ function Library.new(a, b)
 end
 
 function Library:destroy()
+	self._activeDrag = nil
+	self._watermarkStep = nil
 	for _, connection in ipairs(self.connections) do
 		connection:Disconnect()
 	end
+	table.clear(self.connections)
 	self.screen:Destroy()
 end
 
@@ -380,12 +448,26 @@ function Library:setkey(key) self.key = key end
 
 function Library:setfont(font)
 	self.font = font
-	for _, label in ipairs(self.texts) do label.Font = font end
+	for i = #self.texts, 1, -1 do
+		local label = self.texts[i]
+		if label.Parent then
+			label.Font = font
+		else
+			table.remove(self.texts, i)
+		end
+	end
 end
 
 function Library:settextsize(size)
 	self.textsize = size
-	for _, label in ipairs(self.texts) do label.TextSize = size end
+	for i = #self.texts, 1, -1 do
+		local label = self.texts[i]
+		if label.Parent then
+			label.TextSize = size
+		else
+			table.remove(self.texts, i)
+		end
+	end
 end
 
 local SIDES = {
@@ -410,12 +492,11 @@ function Library:watermark(props)
 		Size = UDim2.new(1, -4, 1, -4),
 		ZIndex = 51,
 	})
-	-- Top shimmering accent line
 	self:shimmerBar(inner, {
 		Position = UDim2.new(0, 0, 0, 0),
 		Size = UDim2.new(1, 0, 0, 2),
 		ZIndex = 53,
-	})
+	}, true)
 
 	if self.logo then
 		local image = new("ImageLabel", {
@@ -458,6 +539,8 @@ function Library:watermark(props)
 		if not wmDragging or not self.open then return end
 		local d = input.Position - wmFrom
 		outline.Position = UDim2.new(wmStart.X.Scale, wmStart.X.Offset + d.X, wmStart.Y.Scale, wmStart.Y.Offset + d.Y)
+	end, function()
+		wmDragging = false
 	end)
 
 	function mark:set(text)
@@ -485,10 +568,11 @@ function Library:watermark(props)
 	end
 
 	local frames, elapsed = 0, 0
-	local function onWatermarkStep(dt)
+	self._watermarkStep = function(dt)
+		if not outline.Visible or not mark.live then return end
 		frames += 1
 		elapsed += dt
-		if elapsed < 0.5 or not mark.live then return end
+		if elapsed < 0.5 then return end
 		local ok, ping = pcall(function()
 			return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
 		end)
@@ -496,7 +580,6 @@ function Library:watermark(props)
 			mark.text, math.floor(frames / elapsed + 0.5), ok and math.floor(ping) or 0, os.date("%H:%M:%S"))
 		frames, elapsed = 0, 0
 	end
-	self:connect(RunService.RenderStepped, onWatermarkStep)
 
 	return mark
 end
@@ -519,7 +602,7 @@ function Library:notify(props)
 		Size = UDim2.new(1, 0, 0, 32 + lines * (self.textsize + 3)),
 	})
 	local card = bordered(slot, DARK, LINE, { Position = UDim2.new(-1.2, 0, 0, 0), ZIndex = 60 })
-	self:shimmerBar(card, { Size = UDim2.new(1, 0, 0, 2), ZIndex = 61 })
+	self:shimmerBar(card, { Size = UDim2.new(1, 0, 0, 2), ZIndex = 61 }, true)
 	self:label(card, props.title or props.Title or self.name, {
 		Position = UDim2.new(0, 9, 0, 5),
 		Size = UDim2.new(1, -14, 0, 18),
@@ -533,11 +616,12 @@ function Library:notify(props)
 		TextWrapped = true,
 		TextYAlignment = "Top",
 	})
-	TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Sine), { Position = UDim2.new(0, 0, 0, 0) }):Play()
+	tween(card, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 0, 0) })
 	task.delay(props.duration or props.Duration or 5, function()
-		TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Sine), { Position = UDim2.new(-1.2, 0, 0, 0) }):Play()
-		task.wait(0.3)
-		slot:Destroy()
+		if not slot.Parent then return end
+		local out = tween(card, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = UDim2.new(-1.2, 0, 0, 0) })
+		out.Completed:Wait()
+		if slot.Parent then slot:Destroy() end
 	end)
 end
 
@@ -553,7 +637,7 @@ function Library:loader(props)
 		Size = UDim2.new(1, -6, 1, -6),
 		ZIndex = 81,
 	})
-	self:shimmerBar(back, { Size = UDim2.new(1, 0, 0, 2), ZIndex = 83 })
+	self:shimmerBar(back, { Size = UDim2.new(1, 0, 0, 2), ZIndex = 83 }, true)
 
 	local function line(text, y, color)
 		self:label(back, text, {
@@ -592,7 +676,7 @@ end
 
 local function addTab(window, group, bar, name, content)
 	local holder = frame(bar, {
-		BackgroundColor3 = BASE,
+		BackgroundColor3 = RAISED,
 		BackgroundTransparency = 1,
 		Size = UDim2.new(0, 75, 1, 0),
 		ZIndex = 2,
@@ -613,7 +697,7 @@ local function addTab(window, group, bar, name, content)
 	})
 	local click = hitbox(holder, 5)
 
-	local tab = { holder = holder, label = lbl, underline = underline, content = content }
+	local tab = { holder = holder, label = lbl, underline = underline, content = content, active = false }
 	table.insert(group, tab)
 	layoutTabs(group)
 
@@ -621,15 +705,26 @@ local function addTab(window, group, bar, name, content)
 		window:closepopups()
 		for _, other in ipairs(group) do
 			local active = other == tab
+			other.active = active
 			other.content.Visible = active
-			other.holder.BackgroundTransparency = active and 0 or 1
-			other.holder.BackgroundColor3 = RAISED
-			other.label.TextColor3 = active and WHITE or MUTED
 			other.underline.Visible = active
+			tween(other.holder, FAST_TWEEN, { BackgroundTransparency = active and 0 or 1 })
+			tween(other.label, FAST_TWEEN, { TextColor3 = active and WHITE or MUTED })
 		end
 	end
 
+	window:connect(click.MouseEnter, function()
+		if not tab.active then
+			tween(lbl, FAST_TWEEN, { TextColor3 = WHITE:Lerp(MUTED, 0.35) })
+		end
+	end)
+	window:connect(click.MouseLeave, function()
+		if not tab.active then
+			tween(lbl, FAST_TWEEN, { TextColor3 = MUTED })
+		end
+	end)
 	window:connect(click.MouseButton1Click, tab.select)
+
 	content.Visible = false
 	if #group == 1 then tab.select() end
 	return tab
@@ -642,7 +737,7 @@ function Library:page(props)
 	})
 	local page = setmetatable({ window = self }, Page)
 	for side, x in pairs({ left = 0, right = 1 }) do
-		page[side] = new("ScrollingFrame", {
+		local scroller = new("ScrollingFrame", {
 			Parent = holder,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -653,7 +748,11 @@ function Library:page(props)
 			AutomaticCanvasSize = "Y",
 			ScrollBarThickness = 0,
 		})
-		list(page[side], 10)
+		self:connect(scroller:GetPropertyChangedSignal("CanvasPosition"), function()
+			self:closepopups()
+		end)
+		list(scroller, 10)
+		page[side] = scroller
 	end
 	page.tab = addTab(self, self.pages, self.tabbar, props.name or "page", holder)
 	return page
@@ -663,7 +762,6 @@ function Page:openpage()
 	self.tab.select()
 end
 
--- Section shell with "• Title ──────────" shimmering header
 local function sectionShell(page, props)
 	local window = page.window
 	local column = page[string.lower(props.side or "left")]
@@ -721,6 +819,9 @@ local function makeContent(window, parent, top)
 		AutomaticCanvasSize = "Y",
 		ScrollBarThickness = 0,
 	})
+	window:connect(content:GetPropertyChangedSignal("CanvasPosition"), function()
+		window:closepopups()
+	end)
 	list(content, 6)
 	return setmetatable({ window = window, content = content, count = 0 }, Section)
 end
@@ -785,26 +886,40 @@ function Section:toggle(props)
 		Position = UDim2.new(0, 1, 0, 1),
 		Size = UDim2.new(1, -2, 1, -2),
 		BackgroundColor3 = window.accent,
-		Visible = false,
+		BackgroundTransparency = 1,
 	})
 	gradient(fill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(180, 180, 195))
 
 	local lbl = window:label(row, props.name or "toggle", {
 		Position = UDim2.new(0, 18, 0, 0),
 		Size = UDim2.new(1, -18, 1, 0),
+		TextColor3 = MUTED,
 	})
 	local on = props.def == true
-	local function draw()
-		fill.Visible = on
+	local function draw(instant)
 		fill.BackgroundColor3 = window.accent
-		lbl.TextColor3 = on and WHITE or MUTED
+		if instant then
+			fill.BackgroundTransparency = on and 0 or 1
+			lbl.TextColor3 = on and WHITE or MUTED
+		else
+			tween(fill, FAST_TWEEN, { BackgroundTransparency = on and 0 or 1 })
+			tween(lbl, FAST_TWEEN, { TextColor3 = on and WHITE or MUTED })
+		end
 	end
 	local element = self:element(props, on, function(v)
 		on = v == true
-		draw()
+		draw(false)
 	end)
-	window:paint(draw)
-	window:connect(hitbox(row).MouseButton1Click, function()
+	window:paint(function() draw(true) end)
+
+	local click = hitbox(row)
+	window:connect(click.MouseEnter, function()
+		tween(box, FAST_TWEEN, { BorderColor3 = LINE_HOVER })
+	end)
+	window:connect(click.MouseLeave, function()
+		tween(box, FAST_TWEEN, { BorderColor3 = LINE })
+	end)
+	window:connect(click.MouseButton1Click, function()
 		element:set(not element.value)
 	end)
 	return element
@@ -815,9 +930,16 @@ function Section:button(props)
 	local row = self:row(20)
 	local box = panel(row)
 	window:label(row, props.name or "button", { TextXAlignment = "Center", ZIndex = 2 })
-	window:connect(hitbox(row).MouseButton1Click, function()
+	local click = hitbox(row)
+	window:connect(click.MouseEnter, function()
+		tween(box, FAST_TWEEN, { BorderColor3 = LINE_HOVER })
+	end)
+	window:connect(click.MouseLeave, function()
+		tween(box, FAST_TWEEN, { BorderColor3 = LINE })
+	end)
+	window:connect(click.MouseButton1Click, function()
 		box.BorderColor3 = window.accent
-		task.delay(0.12, function() box.BorderColor3 = LINE end)
+		tween(box, TweenInfo.new(0.18, Enum.EasingStyle.Quad), { BorderColor3 = LINE })
 		if props.callback then task.spawn(props.callback) end
 	end)
 end
@@ -858,26 +980,38 @@ function Section:slider(props)
 	end
 
 	local element = self:element(props, clean(props.def or min), function(v)
-		bar.Size = UDim2.new(max > min and (v - min) / (max - min) or 0, 0, 1, 0)
+		local ratio = max > min and (v - min) / (max - min) or 0
+		bar.Size = UDim2.new(ratio, 0, 1, 0)
 		valueLabel.Text = tostring(v) .. suffix
 	end)
 
 	local set = element.set
 	function element:set(v, silent)
-		set(self, clean(v), silent)
+		local cleaned = clean(v)
+		if cleaned == self.value and not silent then return end
+		set(self, cleaned, silent)
 	end
+
+	local click = hitbox(row)
+	window:connect(click.MouseEnter, function()
+		tween(track, FAST_TWEEN, { BorderColor3 = LINE_HOVER })
+	end)
+	window:connect(click.MouseLeave, function()
+		tween(track, FAST_TWEEN, { BorderColor3 = LINE })
+	end)
 
 	local function move(input)
 		local alpha = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
 		element:set(min + (max - min) * alpha)
 	end
-	window:drag(hitbox(row), move, move)
+	window:drag(click, move, move)
 	return element
 end
 
 local function chooser(section, props, mode)
 	local window = section.window
 	local options = props.options or {}
+	local maxVisible = props.max or 4
 	local row = section:row(35)
 	window:label(row, props.name or mode, { Size = UDim2.new(1, 0, 0, 14) })
 	local box = bordered(row, INPUT_BG, LINE, { Position = UDim2.new(0, 0, 0, 16), Size = UDim2.new(1, 0, 0, 19) })
@@ -894,17 +1028,18 @@ local function chooser(section, props, mode)
 		ZIndex = 2,
 	})
 
-	local visible = math.clamp(#options, 1, props.max or 4)
+	-- Parented to top-level popupLayer so it never clips
 	local menu = new("ScrollingFrame", {
-		Parent = row,
+		Parent = window.popupLayer,
 		Visible = false,
-		ZIndex = 20,
+		ZIndex = 92,
 		BackgroundColor3 = INPUT_BG,
 		BorderColor3 = LINE,
-		Position = UDim2.new(0, 0, 0, 36),
-		Size = UDim2.new(1, 0, 0, visible * 18),
-		CanvasSize = UDim2.new(0, 0, 0, #options * 18),
+		BorderSizePixel = 1,
+		Size = UDim2.new(0, 100, 0, 18),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
 		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = LINE_HOVER,
 	})
 	list(menu, 0)
 
@@ -923,7 +1058,9 @@ local function chooser(section, props, mode)
 	end
 	local function draw()
 		for option, title in pairs(titles) do
-			title.TextColor3 = selected(option) and window.accent or MUTED
+			if title.Parent then
+				title.TextColor3 = selected(option) and window.accent or MUTED
+			end
 		end
 	end
 
@@ -940,37 +1077,91 @@ local function chooser(section, props, mode)
 	local function close()
 		menu.Visible = false
 		sign.Text = "+"
+		box.BorderColor3 = LINE
 	end
-	table.insert(window.popups, { holder = menu, close = close })
+	table.insert(window.popups, { holder = menu, anchor = box, close = close })
 
-	for index, option in ipairs(options) do
-		local item = new("TextButton", {
-			Parent = menu,
-			Text = "",
-			BackgroundTransparency = 1,
-			LayoutOrder = index,
-			Size = UDim2.new(1, 0, 0, 18),
-			ZIndex = 21,
-		})
-		titles[option] = window:label(item, option, { Position = UDim2.new(0, 6, 0, 0), ZIndex = 21 })
-		window:connect(item.MouseButton1Click, function()
-			if mode == "multibox" then
-				local picked = table.clone(element.value)
-				local at = table.find(picked, option)
-				if at then table.remove(picked, at) else table.insert(picked, option) end
-				element:set(picked)
-			else
-				element:set(option)
-				close()
+	local function buildOptions(listOptions)
+		options = listOptions or {}
+		for _, child in ipairs(menu:GetChildren()) do
+			if child:IsA("TextButton") then
+				child:Destroy()
 			end
-		end)
+		end
+		table.clear(titles)
+
+		local visible = math.clamp(#options, 1, maxVisible)
+		menu.Size = UDim2.new(0, box.AbsoluteSize.X, 0, visible * 18)
+		menu.CanvasSize = UDim2.new(0, 0, 0, #options * 18)
+
+		for index, option in ipairs(options) do
+			local item = new("TextButton", {
+				Parent = menu,
+				Text = "",
+				AutoButtonColor = false,
+				BackgroundColor3 = RAISED,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				LayoutOrder = index,
+				Size = UDim2.new(1, 0, 0, 18),
+				ZIndex = 93,
+			})
+			local lbl = window:label(item, option, { Position = UDim2.new(0, 6, 0, 0), ZIndex = 94 })
+			titles[option] = lbl
+
+			item.MouseEnter:Connect(function()
+				item.BackgroundTransparency = 0
+			end)
+			item.MouseLeave:Connect(function()
+				item.BackgroundTransparency = 1
+			end)
+			item.MouseButton1Click:Connect(function()
+				if mode == "multibox" then
+					local picked = table.clone(element.value)
+					local at = table.find(picked, option)
+					if at then table.remove(picked, at) else table.insert(picked, option) end
+					element:set(picked)
+				else
+					element:set(option)
+					close()
+				end
+			end)
+		end
+		draw()
 	end
+
+	function element:refresh(newOptions, newDef)
+		buildOptions(newOptions)
+		if newDef ~= nil then
+			self:set(newDef, true)
+		end
+	end
+
+	buildOptions(options)
 	window:paint(draw)
 
-	window:connect(hitbox(box, 4).MouseButton1Click, function()
+	local click = hitbox(box, 4)
+	window:connect(click.MouseEnter, function()
+		if not menu.Visible then tween(box, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
+	end)
+	window:connect(click.MouseLeave, function()
+		if not menu.Visible then tween(box, FAST_TWEEN, { BorderColor3 = LINE }) end
+	end)
+	window:connect(click.MouseButton1Click, function()
+		local opening = not menu.Visible
 		window:closepopups(menu)
-		menu.Visible = not menu.Visible
-		sign.Text = menu.Visible and "-" or "+"
+		if opening then
+			local pos = box.AbsolutePosition
+			local size = box.AbsoluteSize
+			local visible = math.clamp(#options, 1, maxVisible)
+			menu.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 2)
+			menu.Size = UDim2.fromOffset(size.X, visible * 18)
+			menu.Visible = true
+			sign.Text = "-"
+			box.BorderColor3 = window.accent
+		else
+			close()
+		end
 	end)
 	return element
 end
@@ -992,8 +1183,8 @@ local function input_box(window, parent, props, placeholder, zindex)
 		ClearTextOnFocus = false,
 		ZIndex = zindex + 1,
 	})
-	window:connect(input.Focused, function() box.BorderColor3 = window.accent end)
-	window:connect(input.FocusLost, function() box.BorderColor3 = LINE end)
+	window:connect(input.Focused, function() tween(box, FAST_TWEEN, { BorderColor3 = window.accent }) end)
+	window:connect(input.FocusLost, function() tween(box, FAST_TWEEN, { BorderColor3 = LINE }) end)
 	return input
 end
 
@@ -1027,6 +1218,12 @@ function Section:keybind(props)
 	end)
 
 	local click = hitbox(row)
+	window:connect(click.MouseEnter, function()
+		if not waiting then tween(text, FAST_TWEEN, { TextColor3 = WHITE }) end
+	end)
+	window:connect(click.MouseLeave, function()
+		if not waiting then tween(text, FAST_TWEEN, { TextColor3 = MUTED }) end
+	end)
 	window:connect(click.MouseButton1Click, function()
 		waiting = true
 		text.Text = "[...]"
@@ -1039,10 +1236,15 @@ function Section:keybind(props)
 	end)
 	window:connect(UserInputService.InputBegan, function(input, processed)
 		if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if input.KeyCode == Enum.KeyCode.Unknown then return end
 		if waiting then
 			waiting = false
 			text.TextColor3 = MUTED
-			element:set(input.KeyCode.Name)
+			if input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.Backspace then
+				element:set("None")
+			else
+				element:set(input.KeyCode.Name)
+			end
 		elseif not processed and input.KeyCode.Name == element.value and props.onpress then
 			task.spawn(props.onpress)
 		end
@@ -1066,34 +1268,35 @@ function Section:colorpicker(props)
 	})
 	gradient(fill, Color3.fromRGB(255, 255, 255), Color3.fromRGB(185, 185, 200))
 
-	local popup = bordered(row, DARK, LINE, {
-		Position = UDim2.new(0, 0, 1, 5),
-		Size = UDim2.new(1, 0, 0, 158),
-		ZIndex = 30,
+	-- Parented to popupLayer so it never clips
+	local popup = bordered(window.popupLayer, DARK, LINE, {
+		Size = UDim2.fromOffset(180, 158),
+		ZIndex = 92,
 	})
 	popup.Visible = false
-	local square = frame(popup, { Position = UDim2.new(0, 5, 0, 5), Size = UDim2.new(1, -28, 0, 120), ZIndex = 31 })
-	local white = frame(square, { BackgroundColor3 = Color3.fromRGB(255, 255, 255), Size = UDim2.new(1, 0, 1, 0), ZIndex = 32 })
+
+	local square = frame(popup, { Position = UDim2.new(0, 5, 0, 5), Size = UDim2.new(1, -28, 0, 120), ZIndex = 93 })
+	local white = frame(square, { BackgroundColor3 = Color3.fromRGB(255, 255, 255), Size = UDim2.new(1, 0, 1, 0), ZIndex = 94 })
 	new("UIGradient", { Transparency = NumberSequence.new(0, 1), Parent = white })
-	local shade = frame(square, { BackgroundColor3 = BLACK, Size = UDim2.new(1, 0, 1, 0), ZIndex = 33 })
+	local shade = frame(square, { BackgroundColor3 = BLACK, Size = UDim2.new(1, 0, 1, 0), ZIndex = 95 })
 	new("UIGradient", { Transparency = NumberSequence.new(1, 0), Rotation = 90, Parent = shade })
-	local cursor = bordered(square, WHITE, BLACK, { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 6, 0, 6), ZIndex = 34 })
+	local cursor = bordered(square, WHITE, BLACK, { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(0, 6, 0, 6), ZIndex = 96 })
 
 	local hue = frame(popup, {
 		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -5, 0, 5),
 		Size = UDim2.new(0, 12, 0, 120),
-		ZIndex = 31,
+		ZIndex = 93,
 	})
 	local keys = {}
 	for i = 0, 6 do
 		table.insert(keys, ColorSequenceKeypoint.new(i / 6, Color3.fromHSV((i % 6) / 6, 1, 1)))
 	end
 	new("UIGradient", { Color = ColorSequence.new(keys), Rotation = 90, Parent = hue })
-	local marker = bordered(hue, WHITE, BLACK, { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(1, 4, 0, 4), ZIndex = 32 })
+	local marker = bordered(hue, WHITE, BLACK, { AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.new(1, 4, 0, 4), ZIndex = 94 })
 
-	local hex = input_box(window, popup, { Position = UDim2.new(0, 5, 0, 131), Size = UDim2.new(1, -10, 0, 20) }, "#RRGGBB", 31)
+	local hex = input_box(window, popup, { Position = UDim2.new(0, 5, 0, 131), Size = UDim2.new(1, -10, 0, 20) }, "#RRGGBB", 93)
 
 	local h, s, v = 0, 0, 1
 	local function draw()
@@ -1131,8 +1334,8 @@ function Section:colorpicker(props)
 		h = ratio(input.Position.Y, hue.AbsolutePosition.Y, hue.AbsoluteSize.Y)
 		push()
 	end
-	window:drag(hitbox(square, 35), pickSquare, pickSquare)
-	window:drag(hitbox(hue, 35), pickHue, pickHue)
+	window:drag(hitbox(square, 97), pickSquare, pickSquare)
+	window:drag(hitbox(hue, 97), pickHue, pickHue)
 
 	window:connect(hex.FocusLost, function()
 		local r, g, b = string.match(hex.Text, "^#?(%x%x)(%x%x)(%x%x)$")
@@ -1143,10 +1346,32 @@ function Section:colorpicker(props)
 		end
 	end)
 
-	table.insert(window.popups, { holder = popup, close = function() popup.Visible = false end })
-	window:connect(hitbox(row).MouseButton1Click, function()
+	local function close()
+		popup.Visible = false
+		swatch.BorderColor3 = LINE
+	end
+	table.insert(window.popups, { holder = popup, anchor = row, close = close })
+
+	local click = hitbox(row)
+	window:connect(click.MouseEnter, function()
+		if not popup.Visible then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE_HOVER }) end
+	end)
+	window:connect(click.MouseLeave, function()
+		if not popup.Visible then tween(swatch, FAST_TWEEN, { BorderColor3 = LINE }) end
+	end)
+	window:connect(click.MouseButton1Click, function()
+		local opening = not popup.Visible
 		window:closepopups(popup)
-		popup.Visible = not popup.Visible
+		if opening then
+			local pos = row.AbsolutePosition
+			local size = row.AbsoluteSize
+			popup.Size = UDim2.fromOffset(math.max(size.X, 175), 158)
+			popup.Position = UDim2.fromOffset(pos.X, pos.Y + size.Y + 4)
+			popup.Visible = true
+			swatch.BorderColor3 = window.accent
+		else
+			close()
+		end
 	end)
 	return element
 end
@@ -1197,21 +1422,20 @@ function Section:configloader()
 	local window = self.window
 	local storage = window.storage or memory()
 	local typed = self:textbox({ name = "config name", placeholder = "Name" })
-	local holder = self:row(36)
-	local picker, refresh_value
+	local initialNames = storage.list()
+	local picker = self:dropdown({
+		name = "saved configs",
+		options = initialNames,
+		def = initialNames[1] or "none",
+	})
 
-	local function refresh(select)
-		if picker then picker:Destroy() end
-		picker = frame(holder, { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0) })
-		local scratch = setmetatable({ window = window, content = picker, count = 0 }, Section)
+	local function refresh(selectName)
 		local names = storage.list()
-		local chosen = select or names[1] or "none"
-		refresh_value = scratch:dropdown({ name = "saved configs", options = names, def = chosen })
+		picker:refresh(names, selectName or names[1] or "none")
 	end
-	refresh()
 
 	local function chosen()
-		local name = refresh_value.value
+		local name = picker.value
 		if table.find(storage.list(), name) then return name end
 		window:notify({ description = "No config selected" })
 		return nil

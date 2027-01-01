@@ -484,7 +484,7 @@ function Library:watermark(props)
 	local mark = { text = props.text or self.name, live = true }
 
 	local height = props.height or 28
-	local extraWidth = props.extraWidth or 10
+	local extraWidth = 5
 	local outline = bordered(self.screen, BLACK, BLACK, {
 		AnchorPoint = SIDES.topright[1],
 		Position = SIDES.topright[2],
